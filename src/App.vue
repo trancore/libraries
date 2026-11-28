@@ -167,6 +167,7 @@
         :empty-message="emptyMessage"
         @drag="dragFiles(page.revision, $event)"
         @open-directory="openDirectory"
+        @open-preview="openPreview"
         @context="showContext"
         @dismiss-context="context = null"
       >
@@ -282,6 +283,19 @@
       </button>
     </aside>
 
+    <FilePreviewDialog
+      v-if="previewTarget"
+      :entry="previewTarget.entry"
+      :revision="previewTarget.revision"
+      :online="connection === 'online'"
+      :thumbnail="
+        page.revision === previewTarget.revision
+          ? previews.get(previewTarget.entry.id)
+          : undefined
+      "
+      @close="previewTarget = null"
+    />
+
     <dialog
       ref="collisionDialog"
       class="conflict-dialog"
@@ -328,6 +342,7 @@
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import FileGrid from './components/FileGrid.vue';
+import FilePreviewDialog from './components/FilePreviewDialog.vue';
 import { useLibrary } from './library';
 import { locationKey, type Entry } from './search';
 
@@ -368,6 +383,7 @@ const {
 } = transfers;
 
 const fileGrid = ref<InstanceType<typeof FileGrid> | null>(null);
+const previewTarget = ref<{ entry: Entry; revision: number } | null>(null);
 const collisionDialog = ref<HTMLDialogElement | null>(null);
 const contextMenu = ref<HTMLDivElement | null>(null);
 const context = ref<{
@@ -428,6 +444,15 @@ watch([pattern, mode, sort, directory, () => info.value.epoch], () => {
   start.value = 0;
   fileGrid.value?.reset();
 });
+watch(page, (current) => {
+  const target = previewTarget.value;
+  if (!target || current.revision === target.revision) return;
+  const path = locationKey(target.entry);
+  const entry = current.entries.find(
+    (item) => item.kind === 'file' && locationKey(item) === path,
+  );
+  if (entry) previewTarget.value = { entry, revision: current.revision };
+});
 watch(collision, async (current) => {
   await nextTick();
   if (current && !collisionDialog.value?.open)
@@ -438,6 +463,11 @@ watch(collision, async (current) => {
 onUnmounted(() => {
   window.clearTimeout(copyTimer);
 });
+
+function openPreview(entry: Entry, revision: number) {
+  context.value = null;
+  previewTarget.value = { entry, revision };
+}
 
 function showContext(event: MouseEvent | KeyboardEvent, entry: Entry) {
   const anchor = event.currentTarget as HTMLElement;

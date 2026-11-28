@@ -1,3 +1,4 @@
+use super::RenderedPdfPage;
 use std::{
     ffi::{c_char, c_void, CStr, CString},
     fs::Metadata,
@@ -149,9 +150,13 @@ fn volume_uuid(path: &Path) -> Option<String> {
     None
 }
 
-pub fn pdf_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
+pub fn render_pdf_page(path: &Path, index: u32, max_side: u32) -> Option<RenderedPdfPage> {
     let url = file_url(path)?;
     let source = Cf::new(unsafe { CGImageSourceCreateWithURL(url.get(), ptr::null()) })?;
+    let page_count = u32::try_from(unsafe { CGImageSourceGetCount(source.get()) }).ok()?;
+    if index >= page_count {
+        return None;
+    }
     let size = max_side as i32;
     let number = Cf::new(unsafe { CFNumberCreate(ptr::null(), 3, (&size as *const i32).cast()) })?;
     let options = unsafe {
@@ -170,8 +175,9 @@ pub fn pdf_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
             ptr::null(),
         ))
     }?;
-    let image =
-        Cf::new(unsafe { CGImageSourceCreateThumbnailAtIndex(source.get(), 0, options.get()) })?;
+    let image = Cf::new(unsafe {
+        CGImageSourceCreateThumbnailAtIndex(source.get(), index as usize, options.get())
+    })?;
     let data = Cf::new(unsafe { CFDataCreateMutable(ptr::null(), 0) })?;
     let png =
         Cf::new(unsafe { CFStringCreateWithCString(ptr::null(), c"public.png".as_ptr(), UTF8) })?;
@@ -187,7 +193,8 @@ pub fn pdf_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
         if length == 0 {
             return None;
         }
-        Some(std::slice::from_raw_parts(CFDataGetBytePtr(data.get()), length).to_vec())
+        let png = std::slice::from_raw_parts(CFDataGetBytePtr(data.get()), length).to_vec();
+        Some(RenderedPdfPage { page_count, png })
     }
 }
 
@@ -230,6 +237,7 @@ extern "C" {
     static kCGImageSourceThumbnailMaxPixelSize: CfRef;
     static kCGImageSourceCreateThumbnailWithTransform: CfRef;
     fn CGImageSourceCreateWithURL(url: CfRef, options: CfRef) -> CfRef;
+    fn CGImageSourceGetCount(source: CfRef) -> usize;
     fn CGImageSourceCreateThumbnailAtIndex(source: CfRef, index: usize, options: CfRef) -> CfRef;
     fn CGImageDestinationCreateWithData(
         data: CfRef,

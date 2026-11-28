@@ -1,3 +1,8 @@
+pub struct RenderedPdfPage {
+    pub page_count: u32,
+    pub png: Vec<u8>,
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

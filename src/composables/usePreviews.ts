@@ -4,6 +4,7 @@ import type { Page } from '../search';
 
 export type Preview =
   | { type: 'image'; url: string }
+  | { type: 'pdf'; url: string; pageCount: number }
   | { type: 'text'; text: string }
   | { type: 'fallback' };
 
@@ -37,7 +38,7 @@ export function usePreviews(
         kind !== 'file' ||
         previews.has(id) ||
         pending.has(key) ||
-        !PREVIEWABLE.test(name)
+        !canPreview(name)
       )
         continue;
       pending.add(key);
@@ -47,13 +48,9 @@ export function usePreviews(
 
   async function load(snapshot: number, id: number, key: string) {
     try {
-      const bytes = await invoke<ArrayBuffer>('file_preview', {
-        revision: snapshot,
-        id,
-      });
-      if (canLoad(snapshot)) remember(id, decodePreview(bytes));
-    } catch {
-      if (canLoad(snapshot)) remember(id, FALLBACK);
+      const preview = await loadPreview(snapshot, id);
+      if (canLoad(snapshot)) remember(id, preview);
+      else releasePreview(preview);
     } finally {
       pending.delete(key);
       fill();
@@ -87,22 +84,47 @@ export function usePreviews(
   return previews;
 }
 
+export function canPreview(name: string) {
+  return PREVIEWABLE.test(name);
+}
+
+export async function loadPreview(
+  revision: number,
+  id: number,
+  expanded = false,
+  page?: number,
+) {
+  try {
+    const bytes = await invoke<ArrayBuffer>('file_preview', {
+      revision,
+      id,
+      expanded,
+      page,
+    });
+    return decodePreview(bytes);
+  } catch {
+    return FALLBACK;
+  }
+}
+
 function decodePreview(buffer: ArrayBuffer): Preview {
-  // The first byte is the payload kind. Rust sends PNG bytes or UTF-8 after it.
+  // PDF previews include a little-endian page count before the PNG bytes.
   const bytes = new Uint8Array(buffer);
-  if (bytes[0] === 1) {
-    return {
-      type: 'image',
-      url: URL.createObjectURL(
-        new Blob([buffer.slice(1)], { type: 'image/png' }),
-      ),
-    };
+  if (bytes[0] === 1 || (bytes[0] === 3 && bytes.length > 5)) {
+    const pdf = bytes[0] === 3;
+    const url = URL.createObjectURL(
+      new Blob([bytes.subarray(pdf ? 5 : 1)], { type: 'image/png' }),
+    );
+    return pdf
+      ? { type: 'pdf', url, pageCount: new DataView(buffer).getUint32(1, true) }
+      : { type: 'image', url };
   }
   if (bytes[0] === 2)
     return { type: 'text', text: DECODER.decode(bytes.subarray(1)) };
   return FALLBACK;
 }
 
-function releasePreview(preview: Preview) {
-  if (preview.type === 'image') URL.revokeObjectURL(preview.url);
+export function releasePreview(preview: Preview) {
+  if (preview.type === 'image' || preview.type === 'pdf')
+    URL.revokeObjectURL(preview.url);
 }

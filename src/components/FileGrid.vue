@@ -51,7 +51,7 @@
             type="button"
             @focus="focusedId = entry.id"
             @click="select(entry, $event)"
-            @dblclick="openDirectory(entry)"
+            @dblclick="activate(entry)"
             @keydown="cardKeydown($event, entry, rowIndex, column)"
             @contextmenu.prevent.stop="showContext($event, entry)"
             @pointerdown="trackPointer($event, entry)"
@@ -117,6 +117,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   drag: [ids: number[]];
   openDirectory: [entry: Entry];
+  openPreview: [entry: Entry, revision: number];
   context: [event: MouseEvent | KeyboardEvent, entry: Entry];
   dismissContext: [];
 }>();
@@ -229,8 +230,9 @@ function formatModified(modifiedAt: number | null) {
   return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date);
 }
 
-function openDirectory(entry: Entry) {
+function activate(entry: Entry) {
   if (entry.kind === 'directory') emit('openDirectory', entry);
+  else emit('openPreview', entry, props.page.revision);
 }
 
 function trackPointer(event: PointerEvent, { id, kind }: Entry) {
@@ -292,9 +294,9 @@ function cardKeydown(
     const index =
       props.page.offset + row * columns.value + col + shifts[event.key];
     if (index >= 0 && index < props.page.total) void focusResult(index);
-  } else if (event.key === 'Enter' && entry.kind === 'directory') {
+  } else if (event.key === 'Enter') {
     event.preventDefault();
-    openDirectory(entry);
+    activate(entry);
   } else if (
     event.key === 'ContextMenu' ||
     (event.shiftKey && event.key === 'F10')

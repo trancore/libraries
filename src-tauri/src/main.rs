@@ -80,14 +80,20 @@ async fn check_folder(app: AppHandle, epoch: u32) -> AppResult<()> {
 }
 
 #[tauri::command]
-async fn file_preview(app: AppHandle, revision: u32, id: u32) -> AppResult<Response> {
+async fn file_preview(
+    app: AppHandle,
+    revision: u32,
+    id: u32,
+    expanded: Option<bool>,
+    page: Option<u32>,
+) -> AppResult<Response> {
     let slots = app.state::<PreviewSlots>();
     let _slot = slots.0.acquire().await.map_err(error)?;
     let app = app.clone();
     blocking(move || {
         let (root, path) = app.state::<Library>().file_path(revision, id, false)?;
         let result = if verify_regular_file(&root, &path).is_ok() {
-            preview::load(&path)
+            preview::load(&path, expanded.unwrap_or(false), page.unwrap_or(1))
         } else {
             preview::Preview::Unavailable
         };

@@ -1,3 +1,4 @@
+use super::RenderedPdfPage;
 use std::{
     ffi::OsStr,
     fs::Metadata,
@@ -233,14 +234,15 @@ impl Drop for WinRt {
     }
 }
 
-pub fn pdf_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
+pub fn render_pdf_page(path: &Path, index: u32, max_side: u32) -> Option<RenderedPdfPage> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok()?;
     let _runtime = WinRt;
     let path = wide(path.as_os_str());
     let input: IRandomAccessStream =
         unsafe { CreateRandomAccessStreamOnFile(PCWSTR(path.as_ptr()), 0) }.ok()?;
     let document = PdfDocument::LoadFromStreamAsync(&input).ok()?.join().ok()?;
-    let page = document.GetPage(0).ok()?;
+    let page_count = document.PageCount().ok()?;
+    let page = document.GetPage(index).ok()?;
     let size = page.Size().ok()?;
     let scale = max_side as f32 / size.Width.max(size.Height);
     if !scale.is_finite() || scale <= 0.0 {
@@ -262,7 +264,7 @@ pub fn pdf_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
         .join()
         .ok()?;
     let size = u32::try_from(stream.Size().ok()?).ok()?;
-    if size == 0 || size > 4 * 1024 * 1024 {
+    if size == 0 || size > 10 * 1024 * 1024 {
         return None;
     }
     let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
@@ -271,7 +273,10 @@ pub fn pdf_thumbnail(path: &Path, max_side: u32) -> Option<Vec<u8>> {
     }
     let mut bytes = vec![0; size as usize];
     reader.ReadBytes(&mut bytes).ok()?;
-    Some(bytes)
+    Some(RenderedPdfPage {
+        page_count,
+        png: bytes,
+    })
 }
 
 #[cfg(test)]
