@@ -1,8 +1,10 @@
 use super::{EntryKind, IndexedEntry, Root, BATCH_SIZE};
 use crate::{platform, transfer::STAGING_PREFIX};
 use std::{
-    fs, io,
+    fs::{self, Metadata},
+    io,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 pub(crate) fn verify_regular_file(root: &Root, path: &Path) -> io::Result<()> {
@@ -61,7 +63,7 @@ pub(super) fn collect_entries(
                 continue;
             }
             let path = entry.path();
-            let kind = if file_type.is_dir() {
+            let (kind, metadata) = if file_type.is_dir() {
                 if dir == root
                     && entry
                         .file_name()
@@ -78,9 +80,9 @@ pub(super) fn collect_entries(
                     continue;
                 }
                 dirs.push(path.clone());
-                EntryKind::Directory
+                (EntryKind::Directory, Some(metadata))
             } else if file_type.is_file() {
-                EntryKind::File
+                (EntryKind::File, entry.metadata().ok())
             } else {
                 continue;
             };
@@ -90,6 +92,7 @@ pub(super) fn collect_entries(
                     .map_err(io::Error::other)?
                     .to_path_buf(),
                 kind,
+                modified_at: metadata.as_ref().and_then(modified_at),
             });
             if batch.len() == BATCH_SIZE {
                 consume(&batch)?;
@@ -105,6 +108,15 @@ pub(super) fn collect_entries(
     Ok(blocked)
 }
 
+fn modified_at(metadata: &Metadata) -> Option<i64> {
+    match metadata.modified().ok()?.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => i64::try_from(elapsed.as_millis()).ok(),
+        Err(before_epoch) => i64::try_from(before_epoch.duration().as_millis())
+            .ok()
+            .map(|ms| -ms),
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -117,7 +129,15 @@ mod tests {
         fs::create_dir_all(root.join("actual")).unwrap();
         fs::create_dir(root.join("empty")).unwrap();
         fs::create_dir(&outside).unwrap();
-        fs::write(root.join("actual/file"), b"listed").unwrap();
+        let file = root.join("actual/file");
+        fs::write(&file, b"listed").unwrap();
+        fs::File::open(&file)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)),
+            )
+            .unwrap();
         fs::write(outside.join("not-listed.pdf"), b"outside").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
         let mut entries = Vec::new();
@@ -132,15 +152,18 @@ mod tests {
             [
                 IndexedEntry {
                     path: "actual".into(),
-                    kind: EntryKind::Directory
+                    kind: EntryKind::Directory,
+                    modified_at: modified_at(&fs::metadata(root.join("actual")).unwrap()),
                 },
                 IndexedEntry {
                     path: PathBuf::from("actual").join("file"),
-                    kind: EntryKind::File
+                    kind: EntryKind::File,
+                    modified_at: Some(1_700_000_000_000),
                 },
                 IndexedEntry {
                     path: "empty".into(),
-                    kind: EntryKind::Directory
+                    kind: EntryKind::Directory,
+                    modified_at: modified_at(&fs::metadata(root.join("empty")).unwrap()),
                 },
             ]
         );

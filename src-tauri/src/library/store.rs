@@ -26,7 +26,8 @@ impl LibraryStore {
                 volume TEXT, updated INTEGER
             );
             CREATE TABLE IF NOT EXISTS entries (
-                path BLOB PRIMARY KEY NOT NULL, is_directory INTEGER NOT NULL DEFAULT 0
+                path BLOB PRIMARY KEY NOT NULL, is_directory INTEGER NOT NULL DEFAULT 0,
+                modified_at INTEGER
             ) WITHOUT ROWID;",
         )
         .map_err(error)?;
@@ -83,13 +84,16 @@ impl LibraryStore {
         tx.execute("DELETE FROM entries", []).map_err(error)?;
         {
             let mut insert = tx
-                .prepare("INSERT INTO entries (path, is_directory) VALUES (?1, ?2)")
+                .prepare(
+                    "INSERT INTO entries (path, is_directory, modified_at) VALUES (?1, ?2, ?3)",
+                )
                 .map_err(error)?;
             for entry in entries {
                 insert
                     .execute(params![
                         encode_path(&entry.path),
-                        entry.kind == EntryKind::Directory
+                        entry.kind == EntryKind::Directory,
+                        entry.modified_at
                     ])
                     .map_err(error)?;
             }
@@ -113,15 +117,20 @@ fn migrate_entries(conn: &mut Connection) -> AppResult<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(error)?;
-    let has_directory_column = tx
+    let (has_directory_column, has_modified_column) = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('entries') WHERE name = 'is_directory')",
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('entries') WHERE name = 'is_directory'),
+                    EXISTS(SELECT 1 FROM pragma_table_info('entries') WHERE name = 'modified_at')",
             [],
-            |row| row.get::<_, bool>(0),
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
         )
         .map_err(error)?;
+    if !has_modified_column {
+        tx.execute("ALTER TABLE entries ADD COLUMN modified_at INTEGER", [])
+            .map_err(error)?;
+    }
     if has_directory_column {
-        return Ok(());
+        return tx.commit().map_err(error);
     }
 
     tx.execute(
@@ -178,33 +187,78 @@ mod tests {
             [
                 IndexedEntry {
                     path: "Projects".into(),
-                    kind: EntryKind::Directory
+                    kind: EntryKind::Directory,
+                    modified_at: None,
                 },
                 IndexedEntry {
                     path: nested,
-                    kind: EntryKind::Directory
+                    kind: EntryKind::Directory,
+                    modified_at: None,
                 },
                 IndexedEntry {
                     path: file,
-                    kind: EntryKind::File
+                    kind: EntryKind::File,
+                    modified_at: None,
                 },
             ]
         );
+        assert_eq!(LibraryStore::open(db).unwrap().1.entries, saved.entries);
+    }
+
+    #[test]
+    fn keeps_existing_folders_and_persists_modified_dates() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("old.sqlite3");
+        let conn = open_db(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE entries (
+                path BLOB PRIMARY KEY NOT NULL, is_directory INTEGER NOT NULL DEFAULT 0
+            ) WITHOUT ROWID;",
+        )
+        .unwrap();
+        let folder = PathBuf::from("Empty");
+        conn.execute(
+            "INSERT INTO entries (path, is_directory) VALUES (?1, 1)",
+            [encode_path(&folder)],
+        )
+        .unwrap();
+        drop(conn);
+
+        let (store, mut saved) = LibraryStore::open(db.clone()).unwrap();
+        assert_eq!(
+            saved.entries,
+            [IndexedEntry {
+                path: folder,
+                kind: EntryKind::Directory,
+                modified_at: None,
+            }]
+        );
+        let root = Root {
+            path: directory.path().into(),
+            volume: None,
+        };
+        saved.entries[0].modified_at = Some(1234);
+        store.set_root(&root).unwrap();
+        store.save_snapshot(&root, &saved.entries, 5678).unwrap();
         assert_eq!(LibraryStore::open(db).unwrap().1.entries, saved.entries);
     }
 }
 
 fn read_entries(conn: &Connection) -> AppResult<Vec<IndexedEntry>> {
     let mut statement = conn
-        .prepare("SELECT path, is_directory FROM entries ORDER BY path")
+        .prepare("SELECT path, is_directory, modified_at FROM entries ORDER BY path")
         .map_err(error)?;
     let rows = statement
         .query_map([], |row| {
-            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?))
+            Ok((
+                row.get::<_, Vec<u8>>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get(2)?,
+            ))
         })
         .map_err(error)?;
     rows.map(|row| {
-        let (bytes, is_directory) = row.map_err(error)?;
+        let (bytes, is_directory, modified_at) = row.map_err(error)?;
         Ok(IndexedEntry {
             path: decode_path(bytes)?,
             kind: if is_directory {
@@ -212,6 +266,7 @@ fn read_entries(conn: &Connection) -> AppResult<Vec<IndexedEntry>> {
             } else {
                 EntryKind::File
             },
+            modified_at,
         })
     })
     .collect()

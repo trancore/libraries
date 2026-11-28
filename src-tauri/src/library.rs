@@ -73,6 +73,7 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     navigation_path: Option<String>,
     kind: EntryKind,
+    modified_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -86,6 +87,7 @@ enum EntryKind {
 struct IndexedEntry {
     path: PathBuf,
     kind: EntryKind,
+    modified_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -433,6 +435,7 @@ fn send_batch(
                 .replace(std::path::MAIN_SEPARATOR, "/"),
             navigation_path: navigation_path(&entry.path),
             kind: entry.kind,
+            modified_at: entry.modified_at,
         })
         .collect();
     send(channel, SnapshotEvent::Batch { revision, entries })

@@ -31,7 +31,8 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+.sort-select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -342,6 +343,28 @@ input:focus-visible {
   color: var(--muted);
 }
 
+.results-actions,
+.sort-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sort-control {
+  white-space: nowrap;
+}
+
+.sort-select {
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+
 .text-button {
   border: 0;
   background: transparent;
@@ -542,9 +565,17 @@ input:focus-visible {
   font-weight: 650;
 }
 
-.file-path {
+.file-details {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
   color: var(--muted);
   font-size: 11px;
+}
+
+.file-modified {
+  flex: none;
+  white-space: nowrap;
 }
 
 .workspace-footer {

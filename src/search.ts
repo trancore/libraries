@@ -4,6 +4,7 @@ export interface Entry {
   path: string;
   navigationPath?: string;
   kind: 'file' | 'directory';
+  modifiedAt: number | null;
 }
 
 export type Location = Pick<Entry, 'path' | 'navigationPath'>;
@@ -13,12 +14,16 @@ export function locationKey(location: Location | null) {
 }
 
 export type Mode = 'plain' | 'regex';
+export type SortOrder =
+  'name-asc' | 'name-desc' | 'modified-asc' | 'modified-desc';
+export const DEFAULT_SORT: SortOrder = 'name-asc';
 
 export interface Query {
   revision: number;
   request: number;
   pattern: string;
   mode: Mode;
+  sort: SortOrder;
   directory: string;
   offset: number;
   limit: number;
@@ -45,46 +50,51 @@ function folded(text: string) {
   return text.normalize('NFC').toLowerCase();
 }
 
+const names = new Intl.Collator('ja', { sensitivity: 'base', numeric: true });
+
+function compareNames(a: Entry, b: Entry) {
+  return (
+    names.compare(a.name, b.name) ||
+    names.compare(a.path, b.path) ||
+    (a.path < b.path ? -1 : a.path > b.path ? 1 : a.id - b.id)
+  );
+}
+
 export class SearchIndex {
-  private ordered: { entry: Entry; foldedPath: string; parent: string }[] = [];
-  private dirty = false;
+  private indexed: { entry: Entry; foldedPath: string; parent: string }[] = [];
   private cached?: {
     pattern: string;
     mode: Mode;
     directory: string;
+    sort: SortOrder;
     entries: Entry[];
   };
 
   append(entries: Entry[]) {
     for (const entry of entries) {
       const key = locationKey(entry);
-      this.ordered.push({
+      this.indexed.push({
         entry,
         foldedPath: folded(entry.path),
         parent: key.slice(0, Math.max(0, key.lastIndexOf('/'))),
       });
     }
-    this.dirty = true;
     this.cached = undefined;
   }
 
-  query(pattern: string, mode: Mode, directory = '') {
+  query(
+    pattern: string,
+    mode: Mode,
+    directory = '',
+    sort: SortOrder = DEFAULT_SORT,
+  ) {
     if (
       this.cached?.pattern === pattern &&
       this.cached.mode === mode &&
-      this.cached.directory === directory
+      this.cached.directory === directory &&
+      this.cached.sort === sort
     ) {
       return this.cached.entries;
-    }
-    if (this.dirty) {
-      this.ordered.sort((a, b) => {
-        if (a.entry.kind !== b.entry.kind)
-          return a.entry.kind === 'directory' ? -1 : 1;
-        if (a.foldedPath < b.foldedPath) return -1;
-        if (a.foldedPath > b.foldedPath) return 1;
-        return a.entry.id - b.entry.id;
-      });
-      this.dirty = false;
     }
     const regex = mode === 'regex' && pattern ? new RegExp(pattern) : undefined;
     const needle = folded(pattern);
@@ -93,7 +103,7 @@ export class SearchIndex {
       : undefined;
     const entries: Entry[] = [];
     const subtree = directory ? `${directory}/` : '';
-    for (const { entry, foldedPath, parent } of this.ordered) {
+    for (const { entry, foldedPath, parent } of this.indexed) {
       if (!pattern) {
         if (parent === directory) entries.push(entry);
         continue;
@@ -108,7 +118,18 @@ export class SearchIndex {
         entries.push(entry);
       }
     }
-    this.cached = { pattern, mode, directory, entries };
+    const direction = sort.endsWith('-desc') ? -1 : 1;
+    const byModified = sort === 'modified-asc' || sort === 'modified-desc';
+    entries.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+      if (!byModified) return direction * compareNames(a, b);
+
+      if (a.modifiedAt === b.modifiedAt) return compareNames(a, b);
+      if (a.modifiedAt === null) return 1;
+      if (b.modifiedAt === null) return -1;
+      return direction * (a.modifiedAt - b.modifiedAt);
+    });
+    this.cached = { pattern, mode, directory, sort, entries };
     return entries;
   }
 }

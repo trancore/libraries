@@ -42,6 +42,9 @@
             :class="{ selected: selected.has(entry.id) }"
             :tabindex="tabStop === entry.id ? 0 : -1"
             :data-file-id="entry.id"
+            :aria-describedby="
+              showModified ? `modified-${entry.id}` : undefined
+            "
             :aria-label="
               entry.kind === 'directory' ? `フォルダ ${entry.path}` : entry.path
             "
@@ -72,11 +75,20 @@
               <span class="file-name" :title="entry.name">{{
                 entry.name
               }}</span>
-              <span class="file-path" :title="entry.path">{{
-                entry.kind === 'directory' && !searching
-                  ? 'フォルダ'
-                  : parentDisplay(entry.path)
-              }}</span>
+              <span class="file-details">
+                <span class="file-path" :title="entry.path">{{
+                  entry.kind === 'directory' && !searching
+                    ? 'フォルダ'
+                    : parentDisplay(entry.path)
+                }}</span>
+                <span
+                  v-if="showModified"
+                  :id="`modified-${entry.id}`"
+                  class="file-modified"
+                  title="更新日時"
+                  >{{ formatModified(entry.modifiedAt) }}</span
+                >
+              </span>
             </span>
           </button>
         </div>
@@ -99,6 +111,7 @@ const props = defineProps<{
   busy: boolean;
   canDrag: boolean;
   searching: boolean;
+  showModified: boolean;
   emptyMessage: string;
 }>();
 const emit = defineEmits<{
@@ -113,6 +126,10 @@ const pageSize = defineModel<number>('pageSize', { required: true });
 const ROW_SIZE = 232;
 const CARD_WIDTH = 206;
 const GAP = 14;
+const dateFormat = new Intl.DateTimeFormat('ja', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
 const scroller = ref<HTMLElement | null>(null);
 const columns = ref(1);
 const selected = ref(new Map<number, Entry['kind']>());
@@ -204,6 +221,12 @@ function select({ id, kind }: Entry, event: MouseEvent) {
   } else {
     selected.value = new Map([[id, kind]]);
   }
+}
+
+function formatModified(modifiedAt: number | null) {
+  if (modifiedAt === null) return '—';
+  const date = new Date(modifiedAt);
+  return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date);
 }
 
 function openDirectory(entry: Entry) {

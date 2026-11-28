@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import {
+  DEFAULT_SORT,
   locationKey,
   type Entry,
   type Location,
@@ -7,6 +8,7 @@ import {
   type Page,
   type Query,
   type Snapshot,
+  type SortOrder,
   type WorkerMessage,
 } from '../search';
 
@@ -23,6 +25,7 @@ export function useSearch() {
   const queryError = ref('');
   const pattern = ref('');
   const mode = ref<Mode>('plain');
+  const sort = ref<SortOrder>(DEFAULT_SORT);
   const directory = shallowRef<Location | null>(null);
   const page = shallowRef(INITIAL_PAGE);
   const revision = ref(0);
@@ -118,6 +121,7 @@ export function useSearch() {
       request: ++request,
       revision: revision.value,
       mode: mode.value,
+      sort: sort.value,
       directory: currentDirectory,
       pattern: pattern.value,
       offset: start.value,
@@ -176,7 +180,7 @@ export function useSearch() {
     window.clearTimeout(queryTimer);
     queryTimer = window.setTimeout(query, 55);
   });
-  watch([start, pageSize], query);
+  watch([start, pageSize, sort], query);
 
   onMounted(initWorker);
   onUnmounted(() => {
@@ -190,6 +194,7 @@ export function useSearch() {
     queryError,
     pattern,
     mode,
+    sort,
     directory,
     openDirectory,
     page,

@@ -126,20 +126,31 @@
 
       <div class="results-bar">
         <span aria-live="polite">{{ totalLabel }}</span>
-        <button
-          class="text-button refresh"
-          type="button"
-          :disabled="scanning || choosing || transfer !== null"
-          @click="refresh"
-        >
-          <span
-            class="refresh-icon"
-            :class="{ spinning: scanning }"
-            aria-hidden="true"
-            >↻</span
+        <div class="results-actions">
+          <label class="sort-control">
+            並び替え
+            <select v-model="sort" class="sort-select">
+              <option value="name-asc">名前（昇順）</option>
+              <option value="name-desc">名前（降順）</option>
+              <option value="modified-desc">更新日時（新しい順）</option>
+              <option value="modified-asc">更新日時（古い順）</option>
+            </select>
+          </label>
+          <button
+            class="text-button refresh"
+            type="button"
+            :disabled="scanning || choosing || transfer !== null"
+            @click="refresh"
           >
-          {{ scanning ? '更新中' : '更新' }}
-        </button>
+            <span
+              class="refresh-icon"
+              :class="{ spinning: scanning }"
+              aria-hidden="true"
+              >↻</span
+            >
+            {{ scanning ? '更新中' : '更新' }}
+          </button>
+        </div>
       </div>
 
       <FileGrid
@@ -152,6 +163,7 @@
         :busy="scanning"
         :can-drag="connection === 'online'"
         :searching="Boolean(pattern)"
+        :show-modified="sort === 'modified-asc' || sort === 'modified-desc'"
         :empty-message="emptyMessage"
         @drag="dragFiles(page.revision, $event)"
         @open-directory="openDirectory"
@@ -329,6 +341,7 @@ const {
   queryError,
   pattern,
   mode,
+  sort,
   directory,
   openDirectory,
   page,
@@ -399,7 +412,7 @@ const emptyMessage = computed(() => {
   if (pattern.value) return '検索条件に一致する項目はありません';
   return 'このフォルダは空です';
 });
-watch([pattern, mode, directory, () => info.value.epoch], () => {
+watch([pattern, mode, sort, directory, () => info.value.epoch], () => {
   start.value = 0;
   fileGrid.value?.reset();
 });

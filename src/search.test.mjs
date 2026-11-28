@@ -52,10 +52,67 @@ test('shows only the current folder’s children until a recursive search is ent
   ]);
   assert.deepEqual(index.query('', 'plain', 'Planning/Empty'), []);
   assert.deepEqual(index.query('notes', 'plain', 'Planning'), [
-    descendant,
     entries[1],
+    descendant,
   ]);
   assert.deepEqual(index.query('^Notes', 'regex', 'Planning'), [entries[1]]);
+});
+
+test('sorts names naturally and dates in either direction with folders first', () => {
+  const index = new SearchIndex();
+  const folder = {
+    id: 1,
+    kind: 'directory',
+    name: 'Folder',
+    path: 'Folder',
+    modifiedAt: -1000,
+  };
+  const file2 = {
+    id: 2,
+    kind: 'file',
+    name: 'file2',
+    path: 'file2',
+    modifiedAt: 3000,
+  };
+  const file10 = {
+    id: 3,
+    kind: 'file',
+    name: 'file10',
+    path: 'file10',
+    modifiedAt: 0,
+  };
+  const unknown = {
+    id: 4,
+    kind: 'file',
+    name: 'file1',
+    path: 'file1',
+    modifiedAt: null,
+  };
+  index.append([file10, file2, unknown, folder]);
+
+  assert.deepEqual(index.query('', 'plain', '', 'name-asc'), [
+    folder,
+    unknown,
+    file2,
+    file10,
+  ]);
+  assert.deepEqual(index.query('', 'plain', '', 'name-desc'), [
+    folder,
+    file10,
+    file2,
+    unknown,
+  ]);
+  assert.deepEqual(index.query('', 'plain', '', 'modified-desc'), [
+    folder,
+    file2,
+    file10,
+    unknown,
+  ]);
+  assert.deepEqual(index.query('file', 'plain', '', 'modified-asc'), [
+    file10,
+    file2,
+    unknown,
+  ]);
 });
 
 test('uses JavaScript regular expressions on filenames and incorporates new scan batches', () => {
