@@ -1,54 +1,47 @@
-﻿# 📚 Libraries
+# 📚 Libraries
 
 ![アプリケーション画像](/doc/assets/libraries.png)
 
-## 📡 使用ライブラリ・フレームワーク
-
-| ライブラリ・フレームワーク | バージョン  | 用途                                   |
-| -------------------------- | ----------- | -------------------------------------- |
-| Node.js                    | 26.13.1 LTS | 開発・ビルド用の JavaScript ランタイム |
-| npm                        | 11.20.0     | パッケージ管理                         |
-| Electron                   | 45.5.0      | デスクトップアプリケーションの実行     |
-| Electron Forge             | 8.0.1       | 開発時の起動とアプリのビルド           |
-| Electron Builder           | 26.18.0     | 配布ファイルの生成                     |
-| Vite                       | 8.4.0       | ソースコードのバンドル                 |
-| TypeScript                 | 6.0.3       | 静的型チェック                         |
-| Vue.js                     | 3.5.46      | フロントエンド                         |
-
-Node.js と npm のバージョンは Volta で固定しています。macOS では 13 Ventura 以降で動作します。
-
-## ❓ What's Libraries?
-
-任意のディレクトリパス内にあるファイルを任意の文字列で検索できるアプリケーションです。
-
-そのディレクトリに保存されているファイルのファイル名を出力します。
+指定したディレクトリとその配下から、名前が検索語に一致する PDF を探すデスクトップアプリです。検索語には JavaScript の正規表現を使えます。結果をクリックすると、そのファイルがあるディレクトリのパスがクリップボードにコピーされます。
 
 ## 開発
 
-```zsh
-npm ci
-npm start
+Tauri 2（Rust）、Vue 3、Vite を使用しています。Rust 1.90 以降、[pnpm 12.23.0](https://pnpm.io/installation)、[Tauri の開発に必要なツール](https://v2.tauri.app/start/prerequisites/)を用意してください。pnpm が `package.json` の指定に従って Node.js 26.13.1 を取得します。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm start
 ```
 
-```zsh
-npm run lint
-npm run typecheck
+```sh
+pnpm lint
+pnpm typecheck
+pnpm build
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-## 📦 パッケージ化
+旧版から移行する場合は、初回に検索対象のディレクトリを入力してください。後読みなど一部の正規表現構文は OS の WebView のバージョンに依存します。
 
-Electron Forge で main、preload、レンダラーをビルドします。
+## 配布ファイルの生成
 
-```zsh
-npm run package
+### macOS x64 DMG
+
+ビルドは macOS 上で行います。アプリの動作対象は macOS 13 Ventura 以降です。
+
+```sh
+rustup target add x86_64-apple-darwin
+pnpm make:mac
 ```
 
-続けて、Electron Builder で配布ファイルを生成します。成果物は `dist/` に出力されます。
+DMG は `src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/` に生成されます。
 
-```zsh
-# macOS x64 DMG
-npm run make:mac -- --publish never
+### Windows x64 ポータブル EXE
 
-# Windows x64 ポータブル EXE
-npm run make:win -- --publish never
+ビルドは Windows 上で行います。EXE の起動には Microsoft Edge WebView2 Runtime が必要です。
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+pnpm make:win
 ```
+
+`src-tauri/target/x86_64-pc-windows-msvc/release/libraries.exe` を直接起動できます。

@@ -9,7 +9,13 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['.vite/', 'dist/', 'out/']),
+  globalIgnores([
+    '.vite/',
+    'dist/',
+    'out/',
+    'src-tauri/target/',
+    'src-tauri/gen/',
+  ]),
   {
     files: ['**/*.{js,cjs,mjs,ts,tsx}'],
     extends: [js.configs.recommended, importX.flatConfigs.recommended],
@@ -17,7 +23,6 @@ export default defineConfig([
       globals: { ...globals.browser, ...globals.node },
     },
     settings: {
-      'import-x/core-modules': ['electron'],
       'import-x/resolver-next': [
         createTypeScriptImportResolver({
           extensions: [...defaultExtensions, '.vue'],

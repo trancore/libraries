@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "windows": ["main"],
+  "permissions": [
+    "allow-list-pdf-entries",
+    "clipboard-manager:allow-write-text"
+  ]
+}

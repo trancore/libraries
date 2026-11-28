@@ -33,70 +33,50 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { Dirent } from 'node:fs';
+import { invoke } from '@tauri-apps/api/core';
+import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { ref, watch } from 'vue';
 
-const LOCAL_STORAGE = {
-  DIRECTORY_PATH: 'directoryPath',
-};
-
-interface IResult {
-  address: string;
-  path: string;
+interface PdfEntry {
+  name: string;
+  parentPath: string;
 }
 
-const path = ref('');
+const directoryPathKey = 'directoryPath';
+const directoryPath = ref(localStorage.getItem(directoryPathKey) ?? '');
 const searchWord = ref('');
-const result = ref<IResult[]>();
+const result = ref<{ address: string; path: string }[]>();
+let latestSearch = 0;
 
-const directoryPath = computed<string>({
-  get: () => loadDirectoryPath() || path.value,
-  set: (newValue: string) => {
-    saveDirectoryPath(newValue);
-    path.value = newValue;
-  },
+watch(directoryPath, (value) => {
+  localStorage.setItem(directoryPathKey, value);
 });
-function saveDirectoryPath(newDirectoryPath: string) {
-  localStorage.setItem(LOCAL_STORAGE.DIRECTORY_PATH, newDirectoryPath);
-}
-function loadDirectoryPath() {
-  return localStorage.getItem(LOCAL_STORAGE.DIRECTORY_PATH);
-}
 
-async function searchFiles(directoryPath: string, searchWord: string) {
+async function onClickSearch() {
+  const search = ++latestSearch;
+  const pattern = searchWord.value;
+
   try {
-    const files: Dirent[] = await (window as any).electron.getFiles(
-      directoryPath,
-    );
-    const pdfFiles = files.filter((file) => {
-      const fileExtension = file.name.split('.').pop();
-      return fileExtension === 'pdf';
+    const entries = await invoke<PdfEntry[]>('list_pdf_entries', {
+      directoryPath: directoryPath.value,
     });
+    if (search !== latestSearch) return;
 
-    return pdfFiles.filter((file) => {
-      const fileName = file.name;
-      const regex = new RegExp(searchWord);
-
-      return fileName.search(regex) > -1;
-    });
+    const regex = entries.length ? new RegExp(pattern) : null;
+    const matches = regex
+      ? entries.filter(({ name }) => regex.test(name))
+      : entries;
+    result.value = matches.map(({ name, parentPath }) => ({
+      address: parentPath,
+      path: `${parentPath}/${name}`,
+    }));
   } catch {
-    return undefined;
+    // Keep the previous results when the directory or pattern is invalid.
   }
 }
-async function onClickSearch() {
-  const files = await searchFiles(directoryPath.value, searchWord.value);
-  if (!files) return;
 
-  result.value = files.map((file) => {
-    return {
-      address: file.parentPath,
-      path: `${file.parentPath}/${file.name}`,
-    };
-  });
-}
-
-async function onClickList(listText: string) {
-  await (window as any).electron.setClipboard(listText);
+async function onClickList(parentPath: string) {
+  await writeText(parentPath);
 }
 </script>
 
