@@ -1,124 +1,403 @@
-﻿<template>
-  <main>
-    <h1 class="title">📚 Libraries 📚</h1>
-    <p class="description">Welcome to Libraries! plaese search text!</p>
-    <form class="form">
-      <div class="textform-box">
-        <label class="label">ディレクトリ：</label>
-        <input class="textform" type="text" v-model="directoryPath" />
+<template>
+  <main class="app" @click="context = null" @keydown.esc="context = null">
+    <header class="app-header">
+      <div class="wordmark">
+        <img
+          class="brand-icon"
+          src="../src-tauri/icons/icon.png"
+          width="32"
+          height="32"
+          alt=""
+        />Libraries
       </div>
-      <div class="textform-box">
-        <label class="label">ファイル名：</label>
-        <input class="textform" type="text" v-model="searchWord" />
+      <button
+        v-if="info.root"
+        class="button folder-button"
+        type="button"
+        :disabled="!ready || choosing || transfer !== null"
+        @click="chooseFolder"
+      >
+        <span class="folder-icon" aria-hidden="true"></span>
+        フォルダを変更
+      </button>
+    </header>
+
+    <section v-if="info.root" class="workspace" aria-label="ファイル検索">
+      <div class="workspace-heading">
+        <div class="folder-location">
+          <h1>{{ folderName }}</h1>
+          <p :title="info.root">{{ info.root }}</p>
+        </div>
+        <div
+          class="connection"
+          :class="connection"
+          :aria-label="connectionLabel"
+        >
+          <span class="status-dot" aria-hidden="true"></span
+          >{{ connectionLabel }}
+        </div>
       </div>
-      <input class="button" type="button" value="検索" @click="onClickSearch" />
-    </form>
-    <div class="result-box">
-      <p v-if="directoryPath === '' || result === undefined">
-        ディレクトリを入力してください
+      <div class="search-bar" role="search">
+        <div class="search-field">
+          <span class="search-icon" aria-hidden="true"></span>
+          <input
+            v-model="pattern"
+            type="search"
+            aria-label="ファイルを検索"
+            :aria-invalid="Boolean(queryError)"
+            :aria-describedby="queryError ? 'query-error' : undefined"
+            :placeholder="
+              mode === 'regex'
+                ? 'ファイル名を正規表現で検索'
+                : 'ファイル名やパスで検索'
+            "
+            spellcheck="false"
+          />
+          <button
+            v-if="pattern"
+            class="clear-button"
+            type="button"
+            aria-label="検索欄をクリア"
+            @click.prevent="pattern = ''"
+          >
+            ×
+          </button>
+        </div>
+        <button
+          class="button mode-button"
+          :class="{ 'mode-active': mode === 'regex' }"
+          :aria-pressed="mode === 'regex'"
+          type="button"
+          @click="mode = mode === 'plain' ? 'regex' : 'plain'"
+        >
+          <span aria-hidden="true">.*</span> 正規表現
+        </button>
+      </div>
+      <p
+        v-if="queryError"
+        id="query-error"
+        class="message error-text"
+        role="alert"
+      >
+        {{ queryError }}
       </p>
-      <template v-if="result && result.length > 0">
-        <h2>検索結果：</h2>
-        <ul v-for="filePath in result">
-          <li @click="onClickList(filePath.address)">
-            {{ filePath.path }}
+      <p v-if="workspaceError" class="message" role="status">
+        <template v-if="connection === 'offline' && info.cachedAt"
+          >前回の一覧を表示しています。{{ formattedDate }} 更新。 </template
+        >{{ workspaceError }}
+      </p>
+      <p
+        v-if="info.unreadable && connection === 'online'"
+        class="message"
+        role="status"
+      >
+        {{ info.unreadable }} 件のサブフォルダを権限不足で読み込めませんでした。
+      </p>
+
+      <div class="results-bar">
+        <span aria-live="polite">{{ totalLabel }}</span>
+        <button
+          class="text-button refresh"
+          type="button"
+          :disabled="scanning || choosing || transfer !== null"
+          @click="refresh"
+        >
+          <span
+            class="refresh-icon"
+            :class="{ spinning: scanning }"
+            aria-hidden="true"
+            >↻</span
+          >
+          {{ scanning ? '更新中' : '更新' }}
+        </button>
+      </div>
+
+      <FileGrid
+        ref="fileGrid"
+        v-model:start="start"
+        v-model:page-size="pageSize"
+        :page="page"
+        :previews="previews"
+        :ready="ready"
+        :busy="scanning"
+        :can-drag="connection === 'online'"
+        :empty-message="emptyMessage"
+        @drag="dragFiles(page.revision, $event)"
+        @context="showContext"
+        @dismiss-context="context = null"
+      >
+        <template #default="{ selectedCount }">
+          <footer class="workspace-footer">
+            <span v-if="transfer !== null" role="status"
+              >ファイルを処理中…</span
+            >
+            <span v-else-if="selectedCount">{{ selectedCount }} 件を選択</span>
+            <span v-else-if="connection === 'online'"
+              >ファイルをここにドロップして移動</span
+            >
+          </footer>
+        </template>
+      </FileGrid>
+    </section>
+
+    <section v-else class="start-screen">
+      <div v-if="ready" class="start-content">
+        <div class="start-art" aria-hidden="true">
+          <span class="start-file"></span><span class="start-folder"></span>
+        </div>
+        <h1>検索フォルダを選択</h1>
+        <p>ローカル、NAS、外付けドライブのファイルをまとめて探せます。</p>
+        <button
+          class="button primary"
+          type="button"
+          :disabled="choosing"
+          @click="chooseFolder"
+        >
+          <span class="folder-icon" aria-hidden="true"></span>フォルダを選択
+        </button>
+        <p v-if="workspaceError" role="alert" class="error-text">
+          {{ workspaceError }}
+        </p>
+      </div>
+      <p v-else role="status">読み込み中…</p>
+    </section>
+
+    <div
+      v-if="
+        hover &&
+        info.root &&
+        connection === 'online' &&
+        transfer === null &&
+        !choosing
+      "
+      class="drop-overlay"
+      aria-hidden="true"
+    >
+      <div>
+        <span class="folder-icon"></span
+        ><strong>「{{ folderName }}」に移動</strong>
+      </div>
+    </div>
+
+    <div
+      v-if="context"
+      class="context-menu"
+      :style="{ left: `${context.x}px`, top: `${context.y}px` }"
+      @click.stop
+    >
+      <button ref="contextAction" type="button" @click="copyParent">
+        親フォルダのパスをコピー
+      </button>
+    </div>
+
+    <aside
+      v-if="
+        transfer === null && (moved || skipped || failures.length || copiedPath)
+      "
+      class="notice"
+      aria-label="操作結果"
+    >
+      <div>
+        <strong role="status">
+          <template v-if="copiedPath"
+            >親フォルダのパスをコピーしました</template
+          >
+          <template v-else
+            >{{ moved }} 件を移動 · {{ skipped }} 件をスキップ<span
+              v-if="failures.length"
+            >
+              · {{ failures.length }} 件の問題</span
+            ></template
+          >
+        </strong>
+        <ul v-if="failures.length">
+          <li v-for="(failure, index) in failures" :key="index">
+            {{ failure }}
           </li>
         </ul>
+      </div>
+      <button
+        class="clear-button"
+        aria-label="操作結果を閉じる"
+        type="button"
+        @click="
+          copiedPath = false;
+          dismissResult();
+        "
+      >
+        ×
+      </button>
+    </aside>
+
+    <dialog
+      ref="collisionDialog"
+      class="conflict-dialog"
+      aria-labelledby="conflict-title"
+      aria-describedby="conflict-description"
+      @cancel.prevent="resolveDrop('skip')"
+    >
+      <template v-if="collision">
+        <h2 id="conflict-title">同じ名前のファイルがあります</h2>
+        <p id="conflict-description">
+          <strong>{{ collision.name }}</strong> をどう処理しますか？
+        </p>
+        <div class="dialog-actions">
+          <button
+            class="button"
+            type="button"
+            autofocus
+            @click="resolveDrop('skip')"
+          >
+            スキップ
+          </button>
+          <button
+            v-if="collision.replace"
+            class="button danger"
+            type="button"
+            @click="resolveDrop('replace')"
+          >
+            上書き
+          </button>
+          <button
+            class="button primary"
+            type="button"
+            @click="resolveDrop('rename')"
+          >
+            別名で移動
+          </button>
+        </div>
       </template>
-      <p class="error-message" v-if="result?.length === 0">
-        指定したファイルは存在しません
-      </p>
-    </div>
+    </dialog>
   </main>
 </template>
 
 <script setup lang="ts">
-import { invoke } from '@tauri-apps/api/core';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import FileGrid from './components/FileGrid.vue';
+import { useLibrary } from './library';
+import type { Entry } from './search';
 
-interface PdfEntry {
-  name: string;
-  parentPath: string;
-}
+const {
+  info,
+  connection,
+  ready,
+  scanning,
+  choosing,
+  workspaceError,
+  search,
+  previews,
+  transfers,
+  refresh,
+  chooseFolder,
+} = useLibrary();
+const { queryError, pattern, mode, page, start, pageSize } = search;
+const {
+  hover,
+  transfer,
+  collision,
+  moved,
+  skipped,
+  failures,
+  dragFiles,
+  resolveDrop,
+  dismissResult,
+} = transfers;
 
-const directoryPathKey = 'directoryPath';
-const directoryPath = ref(localStorage.getItem(directoryPathKey) ?? '');
-const searchWord = ref('');
-const result = ref<{ address: string; path: string }[]>();
-let latestSearch = 0;
-
-watch(directoryPath, (value) => {
-  localStorage.setItem(directoryPathKey, value);
+const fileGrid = ref<InstanceType<typeof FileGrid> | null>(null);
+const collisionDialog = ref<HTMLDialogElement | null>(null);
+const contextAction = ref<HTMLButtonElement | null>(null);
+const context = ref<{ entry: Entry; x: number; y: number } | null>(null);
+const copiedPath = ref(false);
+let copyTimer = 0;
+const folderName = computed(() => {
+  const path = info.value.root ?? '';
+  const separator = isWindowsPath(path) ? '\\' : '/';
+  return path.split(separator).filter(Boolean).at(-1) ?? path;
+});
+const connectionLabel = computed(() => {
+  if (connection.value === 'offline') return '接続できません';
+  if (connection.value === 'checking') return '接続を確認中';
+  return '接続済み';
+});
+const formattedDate = computed(() =>
+  info.value.cachedAt
+    ? new Intl.DateTimeFormat('ja', {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      }).format(info.value.cachedAt)
+    : '',
+);
+const totalLabel = computed(
+  () => `${new Intl.NumberFormat('ja').format(page.value.total)} 件`,
+);
+const emptyMessage = computed(() => {
+  if (
+    scanning.value ||
+    (!page.value.revision && connection.value !== 'offline')
+  ) {
+    return 'ファイルを読み込んでいます…';
+  }
+  if (connection.value === 'offline' && !info.value.cachedAt)
+    return 'フォルダの一覧を読み込めませんでした';
+  if (pattern.value) return '検索条件に一致するファイルはありません';
+  return 'このフォルダにファイルはありません';
+});
+watch([pattern, mode, () => info.value.epoch], () => {
+  start.value = 0;
+  fileGrid.value?.reset();
+});
+watch(collision, async (current) => {
+  await nextTick();
+  if (current && !collisionDialog.value?.open)
+    collisionDialog.value?.showModal();
+  else if (!current && collisionDialog.value?.open)
+    collisionDialog.value.close();
+});
+onUnmounted(() => {
+  window.clearTimeout(copyTimer);
 });
 
-async function onClickSearch() {
-  const search = ++latestSearch;
-  const pattern = searchWord.value;
-
-  try {
-    const entries = await invoke<PdfEntry[]>('list_pdf_entries', {
-      directoryPath: directoryPath.value,
-    });
-    if (search !== latestSearch) return;
-
-    const regex = entries.length ? new RegExp(pattern) : null;
-    const matches = regex
-      ? entries.filter(({ name }) => regex.test(name))
-      : entries;
-    result.value = matches.map(({ name, parentPath }) => ({
-      address: parentPath,
-      path: `${parentPath}/${name}`,
-    }));
-  } catch {
-    // Keep the previous results when the directory or pattern is invalid.
-  }
+function showContext(event: MouseEvent | KeyboardEvent, entry: Entry) {
+  const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const x = event instanceof MouseEvent ? event.clientX : anchor.left;
+  const y = event instanceof MouseEvent ? event.clientY : anchor.bottom;
+  context.value = {
+    entry,
+    x: Math.min(x, window.innerWidth - 242),
+    y: Math.min(y, window.innerHeight - 52),
+  };
+  void nextTick(() => contextAction.value?.focus());
 }
 
-async function onClickList(parentPath: string) {
-  await writeText(parentPath);
+function isWindowsPath(path: string) {
+  return /^[a-z]:|^\\\\/i.test(path);
+}
+
+async function copyParent() {
+  if (!context.value || !info.value.root) return;
+  const root = info.value.root;
+  const path = context.value.entry.path;
+  const separator = isWindowsPath(root) ? '\\' : '/';
+  const lastSlash = path.lastIndexOf('/');
+  const parent =
+    lastSlash < 0 ? '' : path.slice(0, lastSlash).replaceAll('/', separator);
+  context.value = null;
+  try {
+    await writeText(
+      parent
+        ? `${root.endsWith(separator) ? root : root + separator}${parent}`
+        : root,
+    );
+    copiedPath.value = true;
+    window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => {
+      copiedPath.value = false;
+    }, 3500);
+  } catch (failure) {
+    workspaceError.value = String(failure);
+  }
 }
 </script>
 
-<style lang="scss">
-@use '~/assets/css/reset.scss';
-
-main {
-  padding: 12px 24px;
-}
-
-.title {
-  margin: 12px 0px;
-}
-.description {
-  margin: 24px;
-}
-.form {
-  display: flex;
-  flex-direction: column;
-
-  > .textform-box {
-    display: flex;
-    flex-direction: column;
-    margin-bottom: 12px;
-
-    > .label {
-      margin-bottom: 8px;
-    }
-    > .textform {
-      padding: 4px;
-      width: 80%;
-    }
-  }
-  > .button {
-    margin: 24px 0;
-    height: 35px;
-    width: 200px;
-  }
-}
-.result-box {
-  > .error-message {
-    color: red;
-  }
-}
-</style>
+<style src="./assets/css/app.scss" lang="scss"></style>
