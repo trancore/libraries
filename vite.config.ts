@@ -4,8 +4,19 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [vue()],
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    strictPort: true,
+    watch: {
+      ignored: ['**/src-tauri/**'],
+    },
+  },
+  build: {
+    outDir: 'dist/web',
+    target: ['edge111', 'safari16'],
+  },
   resolve: {
-    preserveSymlinks: true,
     alias: {
       '~': fileURLToPath(new URL('./src', import.meta.url)),
     },
