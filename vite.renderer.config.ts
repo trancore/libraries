@@ -1,29 +1,13 @@
-import type { ConfigEnv, UserConfig } from 'vite';
-import { defineConfig } from 'vite';
-import { pluginExposeRenderer } from './vite.base.config';
+import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
-import path from 'path';
+import { defineConfig } from 'vite';
 
-// https://vitejs.dev/config
-export default defineConfig((env) => {
-  const forgeEnv = env as ConfigEnv<'renderer'>;
-  const { root, mode, forgeConfigSelf } = forgeEnv;
-  const name = forgeConfigSelf.name ?? '';
-
-  return {
-    root,
-    mode,
-    base: './',
-    build: {
-      outDir: `.vite/renderer/${name}`,
+export default defineConfig({
+  plugins: [vue()],
+  resolve: {
+    preserveSymlinks: true,
+    alias: {
+      '~': fileURLToPath(new URL('./src', import.meta.url)),
     },
-    plugins: [pluginExposeRenderer(name), vue()],
-    resolve: {
-      preserveSymlinks: true,
-      alias: {
-        '~': path.resolve(__dirname, 'src'),
-      },
-    },
-    clearScreen: false,
-  } as UserConfig;
+  },
 });

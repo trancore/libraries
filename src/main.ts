@@ -1,9 +1,10 @@
 import { app, BrowserWindow, ipcMain, clipboard } from 'electron';
+import squirrelStartup from 'electron-squirrel-startup';
 import path from 'node:path';
-import fs from 'fs';
+import fs from 'node:fs';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
-if (require('electron-squirrel-startup')) {
+if (squirrelStartup) {
   app.quit();
 }
 
@@ -17,22 +18,18 @@ const createWindow = () => {
     width: 800,
     height: 600,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 
   // and load the index.html of the app.
-  if (process.env.NODE_ENV === 'development') {
+  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+    mainWindow.webContents.openDevTools();
   } else {
     mainWindow.loadFile(
       path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
     );
-  }
-
-  // Open the DevTools.
-  if (process.env.NODE_ENV === 'development') {
-    mainWindow.webContents.openDevTools();
   }
 };
 
@@ -41,15 +38,15 @@ const createWindow = () => {
 // Some APIs can only be used after this event occurs.
 app.on('ready', createWindow);
 
-ipcMain.handle('getFiles', async (event, directoryPath) => {
+ipcMain.handle('getFiles', (_event, directoryPath: string) => {
   return fs.promises.readdir(directoryPath, {
     withFileTypes: true,
     recursive: true,
   });
 });
-ipcMain.handle('setClipboard', async (event, text) => {
-  clipboard.write({ text: text });
-});
+ipcMain.handle('setClipboard', (_event, text: string) =>
+  clipboard.writeText(text),
+);
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
