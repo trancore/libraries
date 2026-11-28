@@ -12,7 +12,7 @@ use std::sync::{
 };
 use tauri::{
     ipc::{Channel, Response},
-    AppHandle, DragDropEvent, Emitter, Manager, WebviewEvent, WebviewWindow,
+    AppHandle, DragDropEvent, Emitter, Manager, WebviewWindow, WindowEvent,
 };
 #[cfg(target_os = "macos")]
 use tauri::{RunEvent, WebviewWindowBuilder};
@@ -159,28 +159,29 @@ fn main() {
             app.manage(PreviewSlots(Semaphore::new(4)));
             Ok(())
         })
-        .on_webview_event(|webview, event| {
-            if webview.label() != "main" {
+        // Tauri routes file drops for the main webview through window events.
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
                 return;
             }
-            let WebviewEvent::DragDrop(event) = event else {
+            let WindowEvent::DragDrop(event) = event else {
                 return;
             };
-            let dragging = webview.state::<Dragging>().0.load(Ordering::Acquire);
+            let dragging = window.state::<Dragging>().0.load(Ordering::Acquire);
             match event {
                 DragDropEvent::Enter { paths, .. } if !dragging && !paths.is_empty() => {
-                    let _ = webview.emit_to(webview.label(), "library-drop-hover", true);
+                    let _ = window.emit_to(window.label(), "library-drop-hover", true);
                 }
                 DragDropEvent::Leave => {
-                    let _ = webview.emit_to(webview.label(), "library-drop-hover", false);
+                    let _ = window.emit_to(window.label(), "library-drop-hover", false);
                 }
                 DragDropEvent::Drop { paths, .. } => {
-                    let _ = webview.emit_to(webview.label(), "library-drop-hover", false);
-                    let library = webview.state::<Library>();
+                    let _ = window.emit_to(window.label(), "library-drop-hover", false);
+                    let library = window.state::<Library>();
                     if !dragging {
                         if let Some(epoch) = library.drop_epoch() {
-                            if let Some(id) = webview.state::<Drops>().begin(epoch, paths.clone()) {
-                                let _ = webview.emit_to(webview.label(), "library-drop", id);
+                            if let Some(id) = window.state::<Drops>().begin(epoch, paths.clone()) {
+                                let _ = window.emit_to(window.label(), "library-drop", id);
                             }
                         }
                     }
