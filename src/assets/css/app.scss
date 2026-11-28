@@ -703,6 +703,7 @@ input:focus-visible,
 }
 
 .context-menu {
+  display: grid;
   padding: 4px;
 
   button {
@@ -711,6 +712,7 @@ input:focus-visible,
     padding: 8px 10px;
     background: white;
     color: var(--ink);
+    text-align: start;
     white-space: nowrap;
 
     &:hover,

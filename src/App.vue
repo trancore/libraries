@@ -1,5 +1,5 @@
 <template>
-  <main class="app" @click="context = null" @keydown.esc="context = null">
+  <main class="app" @click="context = null" @keydown.esc="closeContext">
     <header class="app-header">
       <div class="wordmark">
         <img
@@ -227,27 +227,34 @@
 
     <div
       v-if="context"
+      ref="contextMenu"
       class="context-menu"
       :style="{ left: `${context.x}px`, top: `${context.y}px` }"
       @click.stop
     >
-      <button ref="contextAction" type="button" @click="copyParent">
+      <button
+        v-if="context.entry.kind === 'file'"
+        type="button"
+        @click="copyFileName"
+      >
+        ファイル名をコピー
+      </button>
+      <button type="button" @click="copyParent">
         親フォルダのパスをコピー
       </button>
     </div>
 
     <aside
       v-if="
-        transfer === null && (moved || skipped || failures.length || copiedPath)
+        transfer === null &&
+        (moved || skipped || failures.length || copyMessage)
       "
       class="notice"
       aria-label="操作結果"
     >
       <div>
         <strong role="status">
-          <template v-if="copiedPath"
-            >親フォルダのパスをコピーしました</template
-          >
+          <template v-if="copyMessage">{{ copyMessage }}</template>
           <template v-else
             >{{ moved }} 件を移動 · {{ skipped }} 件をスキップ<span
               v-if="failures.length"
@@ -267,7 +274,7 @@
         aria-label="操作結果を閉じる"
         type="button"
         @click="
-          copiedPath = false;
+          copyMessage = '';
           dismissResult();
         "
       >
@@ -362,9 +369,14 @@ const {
 
 const fileGrid = ref<InstanceType<typeof FileGrid> | null>(null);
 const collisionDialog = ref<HTMLDialogElement | null>(null);
-const contextAction = ref<HTMLButtonElement | null>(null);
-const context = ref<{ entry: Entry; x: number; y: number } | null>(null);
-const copiedPath = ref(false);
+const contextMenu = ref<HTMLDivElement | null>(null);
+const context = ref<{
+  entry: Entry;
+  anchor: HTMLElement;
+  x: number;
+  y: number;
+} | null>(null);
+const copyMessage = ref('');
 let copyTimer = 0;
 const folderName = computed(() => {
   const path = info.value.root ?? '';
@@ -428,15 +440,33 @@ onUnmounted(() => {
 });
 
 function showContext(event: MouseEvent | KeyboardEvent, entry: Entry) {
-  const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const x = event instanceof MouseEvent ? event.clientX : anchor.left;
-  const y = event instanceof MouseEvent ? event.clientY : anchor.bottom;
+  const anchor = event.currentTarget as HTMLElement;
+  const bounds = anchor.getBoundingClientRect();
   context.value = {
     entry,
-    x: Math.min(x, window.innerWidth - 242),
-    y: Math.min(y, window.innerHeight - 52),
+    anchor,
+    x: event instanceof MouseEvent ? event.clientX : bounds.left,
+    y: event instanceof MouseEvent ? event.clientY : bounds.bottom,
   };
-  void nextTick(() => contextAction.value?.focus());
+  void nextTick(() => {
+    const menu = contextMenu.value;
+    const current = context.value;
+    if (!menu || !current) return;
+    current.x = Math.max(
+      0,
+      Math.min(current.x, window.innerWidth - menu.offsetWidth),
+    );
+    current.y = Math.max(
+      0,
+      Math.min(current.y, window.innerHeight - menu.offsetHeight),
+    );
+    menu.querySelector('button')?.focus({ preventScroll: true });
+  });
+}
+
+function closeContext() {
+  context.value?.anchor.focus({ preventScroll: true });
+  context.value = null;
 }
 
 function isWindowsPath(path: string) {
@@ -449,19 +479,37 @@ function absolutePath(root: string, path: string) {
   return `${root.endsWith(separator) ? root : root + separator}${path.replaceAll('/', separator)}`;
 }
 
-async function copyParent() {
+function copyFileName() {
+  const entry = context.value?.entry;
+  if (!entry) return;
+  const dot = entry.name.lastIndexOf('.');
+  const name =
+    dot > 0 && dot < entry.name.length - 1
+      ? entry.name.slice(0, dot)
+      : entry.name;
+  return copyText(name, 'ファイル名をコピーしました');
+}
+
+function copyParent() {
   if (!context.value || !info.value.root) return;
   const root = info.value.root;
   const path = context.value.entry.path;
   const lastSlash = path.lastIndexOf('/');
   const parent = lastSlash < 0 ? '' : path.slice(0, lastSlash);
-  context.value = null;
+  return copyText(
+    absolutePath(root, parent),
+    '親フォルダのパスをコピーしました',
+  );
+}
+
+async function copyText(text: string, message: string) {
+  closeContext();
   try {
-    await writeText(absolutePath(root, parent));
-    copiedPath.value = true;
+    await writeText(text);
+    copyMessage.value = message;
     window.clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => {
-      copiedPath.value = false;
+      copyMessage.value = '';
     }, 3500);
   } catch (failure) {
     workspaceError.value = String(failure);
