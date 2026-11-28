@@ -93,3 +93,6 @@ out/
 
 # Electron-builder
 dist/
+
+# Serena
+/.serena/
