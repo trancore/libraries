@@ -17,7 +17,7 @@
       <p v-if="directoryPath === '' || result === undefined">
         ディレクトリを入力してください
       </p>
-      <template v-if="result?.length > 0">
+      <template v-if="result && result.length > 0">
         <h2>検索結果：</h2>
         <ul v-for="filePath in result">
           <li @click="onClickList(filePath.address)">
@@ -34,7 +34,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Dirent } from 'fs';
+import type { Dirent } from 'node:fs';
 
 const LOCAL_STORAGE = {
   DIRECTORY_PATH: 'directoryPath',
@@ -79,10 +79,14 @@ async function searchFiles(directoryPath: string, searchWord: string) {
 
       return fileName.search(regex) > -1;
     });
-  } catch (error) {}
+  } catch {
+    return undefined;
+  }
 }
 async function onClickSearch() {
   const files = await searchFiles(directoryPath.value, searchWord.value);
+  if (!files) return;
+
   result.value = files.map((file) => {
     return {
       address: file.parentPath,
@@ -97,7 +101,7 @@ async function onClickList(listText: string) {
 </script>
 
 <style lang="scss">
-@import '~/assets/css/reset.scss';
+@use '~/assets/css/reset.scss';
 
 main {
   padding: 12px 24px;

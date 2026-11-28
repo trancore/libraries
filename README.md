@@ -2,18 +2,20 @@
 
 ![アプリケーション画像](/doc/assets/libraries.png)
 
-## 使用技術
-
 ## 📡 使用ライブラリ・フレームワーク
 
-| ライブラリ・フレームワーク | バージョン | 使用意図                                                                         |
-| -------------------------- | ---------- | -------------------------------------------------------------------------------- |
-| Volta                      | v1.1.1     | Node.js 管理ツール                                                               |
-| Node.js                    | v20.15.1   | JavaScript ランタイム                                                            |
-| npm                        | v10.7.0    | Node の package マネージャー                                                     |
-| Electron                   | v31.2.0    | JavaScript、HTML、CSS によるデスクトップアプリケーションを構築するフレームワーク |
-| TypeScript                 | v4.5.4 ~   | JavaScript の静的型付け言語                                                      |
-| Vue.js                     | v3.4.31    | フロントエンドJavaScriptフレームワーク                                           |
+| ライブラリ・フレームワーク | バージョン  | 用途                                   |
+| -------------------------- | ----------- | -------------------------------------- |
+| Node.js                    | 26.13.1 LTS | 開発・ビルド用の JavaScript ランタイム |
+| npm                        | 11.20.0     | パッケージ管理                         |
+| Electron                   | 45.5.0      | デスクトップアプリケーションの実行     |
+| Electron Forge             | 8.0.1       | 開発時の起動とアプリのビルド           |
+| Electron Builder           | 26.18.0     | 配布ファイルの生成                     |
+| Vite                       | 8.4.0       | ソースコードのバンドル                 |
+| TypeScript                 | 6.0.3       | 静的型チェック                         |
+| Vue.js                     | 3.5.46      | フロントエンド                         |
+
+Node.js と npm のバージョンは Volta で固定しています。macOS では 13 Ventura 以降で動作します。
 
 ## ❓ What's Libraries?
 
@@ -21,24 +23,32 @@
 
 そのディレクトリに保存されているファイルのファイル名を出力します。
 
+## 開発
+
+```zsh
+npm ci
+npm start
+```
+
+```zsh
+npm run lint
+npm run typecheck
+```
+
 ## 📦 パッケージ化
 
-このアプリケーションをパッケージ化するには、Electron-forgeではなくElectron-builderを使用しています。
-
-なぜなら、Electron-forgeではうまくパッケージ化できなかったからです。
-
-そのため、まず以下のコマンドを実施して、main.js, preload.jsとrendererのビルドを行ってください。
+Electron Forge で main、preload、レンダラーをビルドします。
 
 ```zsh
 npm run package
 ```
 
-その後、以下のコマンドを実施してmacもしくはwindowsようにアプリケーションをパッケージ化してください。
+続けて、Electron Builder で配布ファイルを生成します。成果物は `dist/` に出力されます。
 
 ```zsh
-npm run make:mac
+# macOS x64 DMG
+npm run make:mac -- --publish never
 
-# or
-
-npm run make:win
+# Windows x64 ポータブル EXE
+npm run make:win -- --publish never
 ```
