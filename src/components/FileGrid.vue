@@ -42,18 +42,29 @@
             :class="{ selected: selected.has(entry.id) }"
             :tabindex="tabStop === entry.id ? 0 : -1"
             :data-file-id="entry.id"
-            :aria-label="entry.path"
+            :aria-label="
+              entry.kind === 'directory' ? `フォルダ ${entry.path}` : entry.path
+            "
             type="button"
             @focus="focusedId = entry.id"
-            @click="select(entry.id, $event)"
+            @click="select(entry, $event)"
+            @dblclick="openDirectory(entry)"
             @keydown="cardKeydown($event, entry, rowIndex, column)"
             @contextmenu.prevent.stop="showContext($event, entry)"
-            @pointerdown="trackPointer($event, entry.id)"
+            @pointerdown="trackPointer($event, entry)"
             @pointermove="beginDrag"
             @pointerup="gesture = null"
             @pointercancel="gesture = null"
           >
+            <span
+              v-if="entry.kind === 'directory'"
+              class="file-preview directory-preview"
+              aria-hidden="true"
+            >
+              <span class="folder-icon"></span>
+            </span>
             <FileThumbnail
+              v-else
               :name="entry.name"
               :preview="previews.get(entry.id)"
             />
@@ -62,7 +73,9 @@
                 entry.name
               }}</span>
               <span class="file-path" :title="entry.path">{{
-                parentDisplay(entry.path)
+                entry.kind === 'directory' && !searching
+                  ? 'フォルダ'
+                  : parentDisplay(entry.path)
               }}</span>
             </span>
           </button>
@@ -85,10 +98,12 @@ const props = defineProps<{
   ready: boolean;
   busy: boolean;
   canDrag: boolean;
+  searching: boolean;
   emptyMessage: string;
 }>();
 const emit = defineEmits<{
   drag: [ids: number[]];
+  openDirectory: [entry: Entry];
   context: [event: MouseEvent | KeyboardEvent, entry: Entry];
   dismissContext: [];
 }>();
@@ -100,7 +115,7 @@ const CARD_WIDTH = 206;
 const GAP = 14;
 const scroller = ref<HTMLElement | null>(null);
 const columns = ref(1);
-const selected = ref(new Set<number>());
+const selected = ref(new Map<number, Entry['kind']>());
 const focusedId = ref<number | null>(null);
 let gesture: { id: number; pointerId: number; x: number; y: number } | null =
   null;
@@ -153,7 +168,7 @@ function reset() {
 defineExpose({ reset });
 
 function resetSelection() {
-  selected.value = new Set();
+  selected.value = new Map();
   focusedId.value = null;
   emit('dismissContext');
   pendingFocus = -1;
@@ -176,24 +191,33 @@ function parentDisplay(path: string) {
   const index = path.lastIndexOf('/');
   return index < 0 ? '直下' : path.slice(0, index);
 }
-function select(id: number, event: MouseEvent) {
+function select({ id, kind }: Entry, event: MouseEvent) {
   if (suppressClick) {
     suppressClick = false;
     return;
   }
   focusedId.value = id;
   if (event.metaKey || event.ctrlKey) {
-    const next = new Set(selected.value);
-    if (!next.delete(id)) next.add(id);
+    const next = new Map(selected.value);
+    if (!next.delete(id)) next.set(id, kind);
     selected.value = next;
   } else {
-    selected.value = new Set([id]);
+    selected.value = new Map([[id, kind]]);
   }
 }
 
-function trackPointer(event: PointerEvent, id: number) {
+function openDirectory(entry: Entry) {
+  if (entry.kind === 'directory') emit('openDirectory', entry);
+}
+
+function trackPointer(event: PointerEvent, { id, kind }: Entry) {
   suppressClick = false;
-  if (event.button !== 0 || event.pointerType === 'touch' || !props.canDrag)
+  if (
+    kind !== 'file' ||
+    event.button !== 0 ||
+    event.pointerType === 'touch' ||
+    !props.canDrag
+  )
     return;
   const card = event.currentTarget as HTMLButtonElement;
   card.setPointerCapture(event.pointerId);
@@ -221,8 +245,11 @@ function beginDrag(event: PointerEvent) {
   gesture = null;
   emit('dismissContext');
   suppressClick = true;
-  if (!selected.value.has(id)) selected.value = new Set([id]);
-  emit('drag', [...selected.value]);
+  if (!selected.value.has(id)) selected.value = new Map([[id, 'file']]);
+  emit(
+    'drag',
+    [...selected.value].filter(([, kind]) => kind === 'file').map(([id]) => id),
+  );
 }
 
 function cardKeydown(
@@ -242,6 +269,9 @@ function cardKeydown(
     const index =
       props.page.offset + row * columns.value + col + shifts[event.key];
     if (index >= 0 && index < props.page.total) void focusResult(index);
+  } else if (event.key === 'Enter' && entry.kind === 'directory') {
+    event.preventDefault();
+    openDirectory(entry);
   } else if (
     event.key === 'ContextMenu' ||
     (event.shiftKey && event.key === 'F10')

@@ -30,10 +30,15 @@ export function usePreviews(
   function fill() {
     const snapshot = page.value.revision;
     if (!canLoad(snapshot)) return;
-    for (const { id, name } of page.value.entries) {
+    for (const { id, name, kind } of page.value.entries) {
       if (pending.size >= PREVIEW_CONCURRENCY) break;
       const key = `${snapshot}/${id}`;
-      if (previews.has(id) || pending.has(key) || !PREVIEWABLE.test(name))
+      if (
+        kind !== 'file' ||
+        previews.has(id) ||
+        pending.has(key) ||
+        !PREVIEWABLE.test(name)
+      )
         continue;
       pending.add(key);
       void load(snapshot, id, key);

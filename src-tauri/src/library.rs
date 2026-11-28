@@ -3,13 +3,13 @@ mod scan;
 mod store;
 
 use self::{
-    scan::collect_files,
+    scan::collect_entries,
     store::{LibraryStore, SavedLibrary},
 };
 use serde::Serialize;
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -65,10 +65,27 @@ pub struct LibraryInfo {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Entry {
     id: u32,
     name: String,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    navigation_path: Option<String>,
+    kind: EntryKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum EntryKind {
+    File,
+    Directory,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IndexedEntry {
+    path: PathBuf,
+    kind: EntryKind,
 }
 
 #[derive(Serialize)]
@@ -83,7 +100,7 @@ pub enum SnapshotEvent {
 #[derive(Clone)]
 struct Snapshot {
     revision: u32,
-    paths: Vec<PathBuf>,
+    entries: Vec<IndexedEntry>,
 }
 
 impl Snapshot {
@@ -94,7 +111,7 @@ impl Snapshot {
                 revision: self.revision,
             },
         )?;
-        for (index, entries) in self.paths.chunks(BATCH_SIZE).enumerate() {
+        for (index, entries) in self.entries.chunks(BATCH_SIZE).enumerate() {
             send_batch(channel, self.revision, index * BATCH_SIZE, entries)?;
         }
         send(
@@ -149,7 +166,7 @@ impl Library {
             SavedLibrary {
                 root,
                 cached_at,
-                paths,
+                entries,
             },
         ) = LibraryStore::open(db)?;
         Ok(Self {
@@ -160,7 +177,10 @@ impl Library {
                 next_revision: 1,
                 cached_at,
                 unreadable: 0,
-                snapshot: Snapshot { revision: 1, paths },
+                snapshot: Snapshot {
+                    revision: 1,
+                    entries,
+                },
                 staging: None,
                 online: false,
                 scan: None,
@@ -206,7 +226,7 @@ impl Library {
         active.staging = None;
         active.snapshot = Snapshot {
             revision: active.next_revision(),
-            paths: Vec::new(),
+            entries: Vec::new(),
         };
         Ok(active.info())
     }
@@ -224,7 +244,7 @@ impl Library {
             if cold {
                 active.staging = Some(Snapshot {
                     revision,
-                    paths: Vec::new(),
+                    entries: Vec::new(),
                 });
             }
             (root, revision, cold)
@@ -260,8 +280,8 @@ impl Library {
         if cold {
             send(channel, SnapshotEvent::Start { revision })?;
         }
-        let mut paths = Vec::new();
-        let scan = collect_files(&root.path, |next| {
+        let mut entries = Vec::new();
+        let scan = collect_entries(&root.path, |next| {
             let mut active = self.active.lock().unwrap();
             if active.scan != Some(revision) {
                 return Err(io::Error::new(
@@ -270,11 +290,11 @@ impl Library {
                 ));
             }
             if let Some(staging) = &mut active.staging {
-                let offset = staging.paths.len();
-                staging.paths.extend_from_slice(next);
+                let offset = staging.entries.len();
+                staging.entries.extend_from_slice(next);
                 send_batch(channel, revision, offset, next).map_err(io::Error::other)?;
             }
-            paths.extend_from_slice(next);
+            entries.extend_from_slice(next);
             Ok(())
         });
         let blocked = match scan {
@@ -292,12 +312,16 @@ impl Library {
             return Err("フォルダが切り替わりました。".into());
         }
         if !blocked.is_empty() {
-            paths.extend(
+            entries.extend(
                 active
                     .snapshot
-                    .paths
+                    .entries
                     .iter()
-                    .filter(|path| blocked.iter().any(|directory| path.starts_with(directory)))
+                    .filter(|entry| {
+                        blocked.iter().any(|directory| {
+                            entry.path != *directory && entry.path.starts_with(directory)
+                        })
+                    })
                     .cloned(),
             );
         }
@@ -305,8 +329,8 @@ impl Library {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as i64;
-        self.store.save_snapshot(&root, &paths, updated)?;
-        let snapshot = Snapshot { revision, paths };
+        self.store.save_snapshot(&root, &entries, updated)?;
+        let snapshot = Snapshot { revision, entries };
         active.root = Some(root);
         active.cached_at = Some(updated);
         active.unreadable = blocked.len();
@@ -375,10 +399,11 @@ impl Library {
                 .as_ref()
                 .filter(|snapshot| snapshot.revision == revision)
         };
-        let relative = snapshot
-            .and_then(|snapshot| snapshot.paths.get(id as usize))
+        let entry = snapshot
+            .and_then(|snapshot| snapshot.entries.get(id as usize))
+            .filter(|entry| entry.kind == EntryKind::File)
             .ok_or("一覧が更新されました。")?;
-        Ok((root.clone(), root.path.join(relative)))
+        Ok((root.clone(), root.path.join(&entry.path)))
     }
 }
 
@@ -386,27 +411,43 @@ fn send_batch(
     channel: &Channel<SnapshotEvent>,
     revision: u32,
     offset: usize,
-    paths: &[PathBuf],
+    indexed: &[IndexedEntry],
 ) -> AppResult<()> {
-    if paths.is_empty() {
+    if indexed.is_empty() {
         return Ok(());
     }
-    let entries = paths
+    let entries = indexed
         .iter()
         .enumerate()
-        .map(|(index, path)| Entry {
+        .map(|(index, entry)| Entry {
             id: (offset + index) as u32,
-            name: path
+            name: entry
+                .path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            path: path
+            path: entry
+                .path
                 .to_string_lossy()
                 .replace(std::path::MAIN_SEPARATOR, "/"),
+            navigation_path: navigation_path(&entry.path),
+            kind: entry.kind,
         })
         .collect();
     send(channel, SnapshotEvent::Batch { revision, entries })
+}
+
+fn navigation_path(path: &Path) -> Option<String> {
+    path.to_str().is_none().then(|| {
+        path.iter()
+            .map(|part| match part.to_str() {
+                Some(part) => part.to_owned(),
+                None => format!("\0{:?}", part.as_encoded_bytes()),
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    })
 }
 
 fn send(channel: &Channel<SnapshotEvent>, event: SnapshotEvent) -> AppResult<()> {
@@ -430,6 +471,7 @@ mod tests {
         let moved = directory.path().join("disconnected");
         let db = directory.path().join("index.sqlite3");
         fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir(root.join("empty")).unwrap();
         fs::write(root.join("sub/日本語.txt"), b"example").unwrap();
         let messages = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&messages);
@@ -459,5 +501,8 @@ mod tests {
         assert!(messages
             .iter()
             .any(|event| event.contains("sub/日本語.txt")));
+        assert!(messages
+            .iter()
+            .any(|event| event.contains(r#""path":"empty","kind":"directory""#)));
     }
 }

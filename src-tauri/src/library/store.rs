@@ -1,6 +1,7 @@
-use super::{error, AppResult, Root};
-use rusqlite::{params, Connection, OptionalExtension};
+use super::{error, AppResult, EntryKind, IndexedEntry, Root};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::{
+    collections::HashSet,
     ffi::OsString,
     path::{Path, PathBuf},
     time::Duration,
@@ -13,20 +14,23 @@ pub(super) struct LibraryStore {
 pub(super) struct SavedLibrary {
     pub root: Option<Root>,
     pub cached_at: Option<i64>,
-    pub paths: Vec<PathBuf>,
+    pub entries: Vec<IndexedEntry>,
 }
 
 impl LibraryStore {
     pub(super) fn open(path: PathBuf) -> AppResult<(Self, SavedLibrary)> {
-        let conn = open_db(&path)?;
+        let mut conn = open_db(&path)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS settings (
                 id INTEGER PRIMARY KEY CHECK(id = 1), root BLOB NOT NULL,
                 volume TEXT, updated INTEGER
             );
-            CREATE TABLE IF NOT EXISTS entries (path BLOB PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+            CREATE TABLE IF NOT EXISTS entries (
+                path BLOB PRIMARY KEY NOT NULL, is_directory INTEGER NOT NULL DEFAULT 0
+            ) WITHOUT ROWID;",
         )
         .map_err(error)?;
+        migrate_entries(&mut conn)?;
         let saved = conn
             .query_row(
                 "SELECT root, volume, updated FROM settings WHERE id = 1",
@@ -45,13 +49,13 @@ impl LibraryStore {
             ),
             None => (None, None),
         };
-        let paths = read_paths(&conn)?;
+        let entries = read_entries(&conn)?;
         Ok((
             Self { path },
             SavedLibrary {
                 root,
                 cached_at,
-                paths,
+                entries,
             },
         ))
     }
@@ -71,7 +75,7 @@ impl LibraryStore {
     pub(super) fn save_snapshot(
         &self,
         root: &Root,
-        paths: &[PathBuf],
+        entries: &[IndexedEntry],
         updated: i64,
     ) -> AppResult<()> {
         let mut conn = open_db(&self.path)?;
@@ -79,10 +83,15 @@ impl LibraryStore {
         tx.execute("DELETE FROM entries", []).map_err(error)?;
         {
             let mut insert = tx
-                .prepare("INSERT INTO entries (path) VALUES (?1)")
+                .prepare("INSERT INTO entries (path, is_directory) VALUES (?1, ?2)")
                 .map_err(error)?;
-            for path in paths {
-                insert.execute([encode_path(path)]).map_err(error)?;
+            for entry in entries {
+                insert
+                    .execute(params![
+                        encode_path(&entry.path),
+                        entry.kind == EntryKind::Directory
+                    ])
+                    .map_err(error)?;
             }
         }
         tx.execute(
@@ -100,14 +109,112 @@ fn open_db(path: &Path) -> AppResult<Connection> {
     Ok(conn)
 }
 
-fn read_paths(conn: &Connection) -> AppResult<Vec<PathBuf>> {
+fn migrate_entries(conn: &mut Connection) -> AppResult<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let has_directory_column = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('entries') WHERE name = 'is_directory')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(error)?;
+    if has_directory_column {
+        return Ok(());
+    }
+
+    tx.execute(
+        "ALTER TABLE entries ADD COLUMN is_directory INTEGER NOT NULL DEFAULT 0",
+        [],
+    )
+    .map_err(error)?;
+    // Recover folders with cached descendants before the next successful scan.
+    let mut directories = HashSet::new();
+    for entry in read_entries(&tx)? {
+        directories.extend(
+            entry
+                .path
+                .ancestors()
+                .skip(1)
+                .take_while(|path| !path.as_os_str().is_empty())
+                .map(Path::to_path_buf),
+        );
+    }
+    {
+        let mut insert = tx
+            .prepare("INSERT OR IGNORE INTO entries (path, is_directory) VALUES (?1, 1)")
+            .map_err(error)?;
+        for path in directories {
+            insert.execute([encode_path(&path)]).map_err(error)?;
+        }
+    }
+    tx.commit().map_err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restores_ancestor_folders_from_a_file_only_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("old.sqlite3");
+        let conn = open_db(&db).unwrap();
+        conn.execute_batch("CREATE TABLE entries (path BLOB PRIMARY KEY NOT NULL) WITHOUT ROWID;")
+            .unwrap();
+        let nested = PathBuf::from("Projects").join("2026");
+        let file = nested.join("notes.txt");
+        conn.execute(
+            "INSERT INTO entries (path) VALUES (?1)",
+            [encode_path(&file)],
+        )
+        .unwrap();
+        drop(conn);
+
+        let (_, saved) = LibraryStore::open(db.clone()).unwrap();
+        assert_eq!(
+            saved.entries,
+            [
+                IndexedEntry {
+                    path: "Projects".into(),
+                    kind: EntryKind::Directory
+                },
+                IndexedEntry {
+                    path: nested,
+                    kind: EntryKind::Directory
+                },
+                IndexedEntry {
+                    path: file,
+                    kind: EntryKind::File
+                },
+            ]
+        );
+        assert_eq!(LibraryStore::open(db).unwrap().1.entries, saved.entries);
+    }
+}
+
+fn read_entries(conn: &Connection) -> AppResult<Vec<IndexedEntry>> {
     let mut statement = conn
-        .prepare("SELECT path FROM entries ORDER BY path")
+        .prepare("SELECT path, is_directory FROM entries ORDER BY path")
         .map_err(error)?;
     let rows = statement
-        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .query_map([], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?))
+        })
         .map_err(error)?;
-    rows.map(|row| decode_path(row.map_err(error)?)).collect()
+    rows.map(|row| {
+        let (bytes, is_directory) = row.map_err(error)?;
+        Ok(IndexedEntry {
+            path: decode_path(bytes)?,
+            kind: if is_directory {
+                EntryKind::Directory
+            } else {
+                EntryKind::File
+            },
+        })
+    })
+    .collect()
 }
 
 #[cfg(unix)]

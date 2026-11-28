@@ -1,11 +1,13 @@
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import type {
-  Entry,
-  Mode,
-  Page,
-  Query,
-  Snapshot,
-  WorkerMessage,
+import {
+  locationKey,
+  type Entry,
+  type Location,
+  type Mode,
+  type Page,
+  type Query,
+  type Snapshot,
+  type WorkerMessage,
 } from '../search';
 
 type SearchSnapshot = Exclude<Snapshot, { type: 'verified' }>;
@@ -21,6 +23,7 @@ export function useSearch() {
   const queryError = ref('');
   const pattern = ref('');
   const mode = ref<Mode>('plain');
+  const directory = shallowRef<Location | null>(null);
   const page = shallowRef(INITIAL_PAGE);
   const revision = ref(0);
   const start = ref(0);
@@ -79,11 +82,13 @@ export function useSearch() {
 
   function query() {
     if (disposed || !revision.value) return;
+    const currentDirectory = locationKey(directory.value);
     if (
       regexTimer &&
       activeQuery &&
       (activeQuery.pattern !== pattern.value ||
         activeQuery.mode !== mode.value ||
+        activeQuery.directory !== currentDirectory ||
         activeQuery.revision !== revision.value)
     ) {
       stopRegexTimer();
@@ -113,6 +118,7 @@ export function useSearch() {
       request: ++request,
       revision: revision.value,
       mode: mode.value,
+      directory: currentDirectory,
       pattern: pattern.value,
       offset: start.value,
       limit: pageSize.value,
@@ -151,8 +157,18 @@ export function useSearch() {
 
   function clearSnapshot() {
     revision.value = 0;
+    directory.value = null;
     chunks.length = 0;
     page.value = INITIAL_PAGE;
+  }
+
+  function openDirectory(location: Location | null) {
+    if (locationKey(location) === locationKey(directory.value)) return;
+    directory.value = location;
+    pattern.value = '';
+    start.value = 0;
+    page.value = INITIAL_PAGE;
+    query();
   }
 
   watch([pattern, mode], () => {
@@ -174,6 +190,8 @@ export function useSearch() {
     queryError,
     pattern,
     mode,
+    directory,
+    openDirectory,
     page,
     revision,
     start,

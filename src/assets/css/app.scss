@@ -164,6 +164,37 @@ input:focus-visible {
   font-size: 12px;
 }
 
+.breadcrumbs {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-x: auto;
+
+  ol,
+  li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  ol {
+    padding: 0;
+    list-style: none;
+    white-space: nowrap;
+  }
+
+  button {
+    padding: 0 2px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
 .connection {
   display: flex;
   align-items: center;
@@ -417,6 +448,28 @@ input:focus-visible {
   &.text {
     background: #e9f2f7;
     color: #416581;
+  }
+  &.directory-preview {
+    background: #f8f0e4;
+    color: #805728;
+
+    .folder-icon {
+      width: 58px;
+      height: 38px;
+      border-width: 2px;
+      border-radius: 6px;
+      background: #ffdfac;
+
+      &::before {
+        top: -10px;
+        left: 0;
+        width: 24px;
+        height: 10px;
+        border-width: 2px;
+        border-radius: 5px 5px 0 0;
+        background: #ffdfac;
+      }
+    }
   }
 
   img {

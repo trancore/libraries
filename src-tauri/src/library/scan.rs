@@ -1,4 +1,4 @@
-use super::{Root, BATCH_SIZE};
+use super::{EntryKind, IndexedEntry, Root, BATCH_SIZE};
 use crate::{platform, transfer::STAGING_PREFIX};
 use std::{
     fs, io,
@@ -26,9 +26,9 @@ pub(crate) fn verify_regular_file(root: &Root, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn collect_files(
+pub(super) fn collect_entries(
     root: &Path,
-    mut consume: impl FnMut(&[PathBuf]) -> io::Result<()>,
+    mut consume: impl FnMut(&[IndexedEntry]) -> io::Result<()>,
 ) -> io::Result<Vec<PathBuf>> {
     let mut dirs = vec![root.to_path_buf()];
     let mut batch = Vec::with_capacity(BATCH_SIZE);
@@ -61,7 +61,7 @@ pub(super) fn collect_files(
                 continue;
             }
             let path = entry.path();
-            if file_type.is_dir() {
+            let kind = if file_type.is_dir() {
                 if dir == root
                     && entry
                         .file_name()
@@ -77,17 +77,23 @@ pub(super) fn collect_files(
                 if platform::is_link(&metadata) {
                     continue;
                 }
-                dirs.push(path);
+                dirs.push(path.clone());
+                EntryKind::Directory
             } else if file_type.is_file() {
-                batch.push(
-                    path.strip_prefix(root)
-                        .map_err(io::Error::other)?
-                        .to_path_buf(),
-                );
-                if batch.len() == BATCH_SIZE {
-                    consume(&batch)?;
-                    batch.clear();
-                }
+                EntryKind::File
+            } else {
+                continue;
+            };
+            batch.push(IndexedEntry {
+                path: path
+                    .strip_prefix(root)
+                    .map_err(io::Error::other)?
+                    .to_path_buf(),
+                kind,
+            });
+            if batch.len() == BATCH_SIZE {
+                consume(&batch)?;
+                batch.clear();
             }
         }
         // Publish the first small folder without waiting for the rest of the tree.
@@ -109,16 +115,34 @@ mod tests {
         let root = directory.path().join("root");
         let outside = directory.path().join("outside");
         fs::create_dir_all(root.join("actual")).unwrap();
+        fs::create_dir(root.join("empty")).unwrap();
         fs::create_dir(&outside).unwrap();
         fs::write(root.join("actual/file"), b"listed").unwrap();
         fs::write(outside.join("not-listed.pdf"), b"outside").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
         let mut entries = Vec::new();
-        collect_files(&root, |batch| {
+        collect_entries(&root, |batch| {
             entries.extend_from_slice(batch);
             Ok(())
         })
         .unwrap();
-        assert_eq!(entries, [PathBuf::from("actual/file")]);
+        entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(
+            entries,
+            [
+                IndexedEntry {
+                    path: "actual".into(),
+                    kind: EntryKind::Directory
+                },
+                IndexedEntry {
+                    path: PathBuf::from("actual").join("file"),
+                    kind: EntryKind::File
+                },
+                IndexedEntry {
+                    path: "empty".into(),
+                    kind: EntryKind::Directory
+                },
+            ]
+        );
     }
 }

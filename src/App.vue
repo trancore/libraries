@@ -25,8 +25,40 @@
     <section v-if="info.root" class="workspace" aria-label="ファイル検索">
       <div class="workspace-heading">
         <div class="folder-location">
-          <h1>{{ folderName }}</h1>
-          <p :title="info.root">{{ info.root }}</p>
+          <h1>{{ breadcrumbs.at(-1)?.name ?? folderName }}</h1>
+          <p v-if="!directory" :title="info.root">{{ info.root }}</p>
+          <nav
+            v-else
+            class="breadcrumbs"
+            aria-label="フォルダ階層"
+            :title="absolutePath(info.root, directory.path)"
+          >
+            <ol>
+              <li>
+                <button type="button" @click="openDirectory(null)">
+                  {{ folderName }}
+                </button>
+              </li>
+              <li
+                v-for="(crumb, index) in breadcrumbs"
+                :key="locationKey(crumb.location)"
+              >
+                <span aria-hidden="true" class="breadcrumb-separator">/</span>
+                <span
+                  v-if="index === breadcrumbs.length - 1"
+                  aria-current="location"
+                  >{{ crumb.name }}</span
+                >
+                <button
+                  v-else
+                  type="button"
+                  @click="openDirectory(crumb.location)"
+                >
+                  {{ crumb.name }}
+                </button>
+              </li>
+            </ol>
+          </nav>
         </div>
         <div
           class="connection"
@@ -43,13 +75,11 @@
           <input
             v-model="pattern"
             type="search"
-            aria-label="ファイルを検索"
+            aria-label="ファイルやフォルダを検索"
             :aria-invalid="Boolean(queryError)"
             :aria-describedby="queryError ? 'query-error' : undefined"
             :placeholder="
-              mode === 'regex'
-                ? 'ファイル名を正規表現で検索'
-                : 'ファイル名やパスで検索'
+              mode === 'regex' ? '名前を正規表現で検索' : '名前やパスで検索'
             "
             spellcheck="false"
           />
@@ -121,8 +151,10 @@
         :ready="ready"
         :busy="scanning"
         :can-drag="connection === 'online'"
+        :searching="Boolean(pattern)"
         :empty-message="emptyMessage"
         @drag="dragFiles(page.revision, $event)"
+        @open-directory="openDirectory"
         @context="showContext"
         @dismiss-context="context = null"
       >
@@ -132,9 +164,11 @@
               >ファイルを処理中…</span
             >
             <span v-else-if="selectedCount">{{ selectedCount }} 件を選択</span>
-            <span v-else-if="connection === 'online'"
-              >ファイルをここにドロップして移動</span
-            >
+            <span v-else-if="connection === 'online'">{{
+              directory
+                ? `ファイルをここにドロップして「${folderName}」に移動`
+                : 'ファイルをここにドロップして移動'
+            }}</span>
           </footer>
         </template>
       </FileGrid>
@@ -276,7 +310,7 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import FileGrid from './components/FileGrid.vue';
 import { useLibrary } from './library';
-import type { Entry } from './search';
+import { locationKey, type Entry } from './search';
 
 const {
   info,
@@ -291,7 +325,16 @@ const {
   refresh,
   chooseFolder,
 } = useLibrary();
-const { queryError, pattern, mode, page, start, pageSize } = search;
+const {
+  queryError,
+  pattern,
+  mode,
+  directory,
+  openDirectory,
+  page,
+  start,
+  pageSize,
+} = search;
 const {
   hover,
   transfer,
@@ -314,6 +357,19 @@ const folderName = computed(() => {
   const path = info.value.root ?? '';
   const separator = isWindowsPath(path) ? '\\' : '/';
   return path.split(separator).filter(Boolean).at(-1) ?? path;
+});
+const breadcrumbs = computed(() => {
+  if (!directory.value) return [];
+  const names = directory.value.path.split('/');
+  const keys = locationKey(directory.value).split('/');
+  return names.map((name, index) => {
+    const path = names.slice(0, index + 1).join('/');
+    const key = keys.slice(0, index + 1).join('/');
+    return {
+      name,
+      location: { path, navigationPath: key === path ? undefined : key },
+    };
+  });
 });
 const connectionLabel = computed(() => {
   if (connection.value === 'offline') return '接続できません';
@@ -340,10 +396,10 @@ const emptyMessage = computed(() => {
   }
   if (connection.value === 'offline' && !info.value.cachedAt)
     return 'フォルダの一覧を読み込めませんでした';
-  if (pattern.value) return '検索条件に一致するファイルはありません';
-  return 'このフォルダにファイルはありません';
+  if (pattern.value) return '検索条件に一致する項目はありません';
+  return 'このフォルダは空です';
 });
-watch([pattern, mode, () => info.value.epoch], () => {
+watch([pattern, mode, directory, () => info.value.epoch], () => {
   start.value = 0;
   fileGrid.value?.reset();
 });
@@ -374,21 +430,21 @@ function isWindowsPath(path: string) {
   return /^[a-z]:|^\\\\/i.test(path);
 }
 
+function absolutePath(root: string, path: string) {
+  if (!path) return root;
+  const separator = isWindowsPath(root) ? '\\' : '/';
+  return `${root.endsWith(separator) ? root : root + separator}${path.replaceAll('/', separator)}`;
+}
+
 async function copyParent() {
   if (!context.value || !info.value.root) return;
   const root = info.value.root;
   const path = context.value.entry.path;
-  const separator = isWindowsPath(root) ? '\\' : '/';
   const lastSlash = path.lastIndexOf('/');
-  const parent =
-    lastSlash < 0 ? '' : path.slice(0, lastSlash).replaceAll('/', separator);
+  const parent = lastSlash < 0 ? '' : path.slice(0, lastSlash);
   context.value = null;
   try {
-    await writeText(
-      parent
-        ? `${root.endsWith(separator) ? root : root + separator}${parent}`
-        : root,
-    );
+    await writeText(absolutePath(root, parent));
     copiedPath.value = true;
     window.clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => {

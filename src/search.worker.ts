@@ -13,7 +13,7 @@ let scheduled = 0;
 function send() {
   scheduled = 0;
   if (!query || query.revision !== revision) return;
-  const entries = index.query(query.pattern, query.mode);
+  const entries = index.query(query.pattern, query.mode, query.directory);
   const page: Page = {
     revision,
     request: query.request,

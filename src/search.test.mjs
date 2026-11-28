@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { SearchIndex } from './search.ts';
 
 const entries = [
-  { id: 1, name: 'Budget.PDF', path: 'Planning/Budget.PDF' },
-  { id: 2, name: 'Notes.txt', path: 'Planning/Notes.txt' },
-  { id: 3, name: 'か\u3099.txt', path: 'Drafts/か\u3099.txt' },
+  { id: 1, kind: 'file', name: 'Budget.PDF', path: 'Planning/Budget.PDF' },
+  { id: 2, kind: 'file', name: 'Notes.txt', path: 'Planning/Notes.txt' },
+  { id: 3, kind: 'file', name: 'か\u3099.txt', path: 'Drafts/か\u3099.txt' },
 ];
 
 test('matches filenames and relative paths regardless of case, separator, or Unicode form', () => {
@@ -14,6 +14,48 @@ test('matches filenames and relative paths regardless of case, separator, or Uni
   assert.deepEqual(index.query('planning\\budget', 'plain'), [entries[0]]);
   assert.deepEqual(index.query('PLANNING', 'plain'), entries.slice(0, 2));
   assert.deepEqual(index.query('が', 'plain'), [entries[2]]);
+});
+
+test('shows only the current folder’s children until a recursive search is entered', () => {
+  const index = new SearchIndex();
+  const planning = {
+    id: 4,
+    kind: 'directory',
+    name: 'Planning',
+    path: 'Planning',
+  };
+  const empty = {
+    id: 5,
+    kind: 'directory',
+    name: 'Empty',
+    path: 'Planning/Empty',
+  };
+  const readme = { id: 6, kind: 'file', name: 'README', path: 'README' };
+  const sibling = {
+    id: 7,
+    kind: 'file',
+    name: 'Notes.txt',
+    path: 'PlanningOld/Notes.txt',
+  };
+  const descendant = {
+    id: 8,
+    kind: 'file',
+    name: 'Old Notes.txt',
+    path: 'Planning/Archive/Old Notes.txt',
+  };
+  index.append([readme, planning, empty, sibling, descendant, ...entries]);
+
+  assert.deepEqual(index.query('', 'plain'), [planning, readme]);
+  assert.deepEqual(index.query('', 'plain', 'Planning'), [
+    empty,
+    ...entries.slice(0, 2),
+  ]);
+  assert.deepEqual(index.query('', 'plain', 'Planning/Empty'), []);
+  assert.deepEqual(index.query('notes', 'plain', 'Planning'), [
+    descendant,
+    entries[1],
+  ]);
+  assert.deepEqual(index.query('^Notes', 'regex', 'Planning'), [entries[1]]);
 });
 
 test('uses JavaScript regular expressions on filenames and incorporates new scan batches', () => {
