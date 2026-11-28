@@ -3,7 +3,15 @@
   "identifier": "main",
   "windows": ["main"],
   "permissions": [
-    "allow-list-pdf-entries",
+    "allow-open-library",
+    "allow-choose-folder",
+    "allow-refresh-library",
+    "allow-check-folder",
+    "allow-file-preview",
+    "allow-next-drop",
+    "allow-drag-files",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "clipboard-manager:allow-write-text"
   ]
 }

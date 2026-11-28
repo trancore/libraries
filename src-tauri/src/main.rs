@@ -1,60 +1,202 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use serde::Serialize;
-use std::{
-    fs::{self, DirEntry},
-    io,
-    path::Path,
+mod library;
+mod platform;
+mod preview;
+mod transfer;
+
+use library::{error, verify_regular_file, AppResult, Library, LibraryInfo, Root, SnapshotEvent};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tauri::{
+    ipc::{Channel, Response},
+    AppHandle, DragDropEvent, Emitter, Manager, WebviewEvent, WebviewWindow,
 };
 #[cfg(target_os = "macos")]
-use tauri::{Manager, RunEvent, WebviewWindowBuilder};
+use tauri::{RunEvent, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::Semaphore;
+use transfer::{Choice, DropStep, Drops};
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PdfEntry {
-    name: String,
-    parent_path: String,
-}
+struct PreviewSlots(Semaphore);
+#[derive(Default)]
+struct Dragging(Arc<AtomicBool>);
 
-fn scan_pdf_entries(directory: &Path) -> io::Result<Vec<PdfEntry>> {
-    let mut pending = vec![directory.to_path_buf()];
-    let mut matches = Vec::new();
-
-    while let Some(parent) = pending.pop() {
-        let mut entries = fs::read_dir(&parent)?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_by_cached_key(DirEntry::file_name);
-
-        for entry in entries {
-            if entry.file_type()?.is_dir() {
-                pending.push(entry.path());
-            }
-
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            if name.rsplit('.').next() == Some("pdf") {
-                matches.push(PdfEntry {
-                    name: name.into_owned(),
-                    parent_path: parent.to_string_lossy().into_owned(),
-                });
-            }
-        }
-    }
-
-    Ok(matches)
+async fn blocking<T: Send + 'static>(
+    task: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(error)?
 }
 
 #[tauri::command]
-async fn list_pdf_entries(directory_path: String) -> Result<Vec<PdfEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || scan_pdf_entries(Path::new(&directory_path)))
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+async fn open_library(
+    app: AppHandle,
+    legacy: Option<String>,
+    snapshots: Channel<SnapshotEvent>,
+) -> AppResult<LibraryInfo> {
+    blocking(move || app.state::<Library>().load(legacy, &snapshots)).await
+}
+
+#[tauri::command]
+async fn choose_folder(window: WebviewWindow) -> AppResult<Option<LibraryInfo>> {
+    blocking(move || {
+        let app = window.app_handle();
+        let choice = app
+            .dialog()
+            .file()
+            .set_title("検索フォルダを選択")
+            .set_parent(&window)
+            .blocking_pick_folder();
+        let Some(path) = choice else {
+            return Ok(None);
+        };
+        let path = path.into_path().map_err(error)?;
+        if !path.is_absolute() {
+            return Err("絶対パスのフォルダを選択してください。".into());
+        }
+        let root = Root { path, volume: None }.verified().map_err(error)?;
+        app.state::<Drops>().clear();
+        app.state::<Library>().select_root(root, false).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn refresh_library(
+    app: AppHandle,
+    epoch: u32,
+    snapshots: Channel<SnapshotEvent>,
+) -> AppResult<LibraryInfo> {
+    blocking(move || app.state::<Library>().refresh(epoch, &snapshots)).await
+}
+
+#[tauri::command]
+async fn check_folder(app: AppHandle, epoch: u32) -> AppResult<()> {
+    blocking(move || app.state::<Library>().check_root(epoch)).await
+}
+
+#[tauri::command]
+async fn file_preview(
+    app: AppHandle,
+    revision: u32,
+    id: u32,
+    expanded: Option<bool>,
+    page: Option<u32>,
+) -> AppResult<Response> {
+    let slots = app.state::<PreviewSlots>();
+    let _slot = slots.0.acquire().await.map_err(error)?;
+    let app = app.clone();
+    blocking(move || {
+        let (root, path) = app.state::<Library>().file_path(revision, id, false)?;
+        let result = if verify_regular_file(&root, &path).is_ok() {
+            preview::load(&path, expanded.unwrap_or(false), page.unwrap_or(1))
+        } else {
+            preview::Preview::Unavailable
+        };
+        Ok(Response::new(result.encode()))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn next_drop(app: AppHandle, id: u32, choice: Option<Choice>) -> AppResult<DropStep> {
+    blocking(move || {
+        app.state::<Drops>()
+            .next(&app.state::<Library>(), id, choice)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn drag_files(window: WebviewWindow, revision: u32, ids: Vec<u32>) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let library = window.state::<Library>();
+    let paths = ids
+        .into_iter()
+        .map(|id| library.file_path(revision, id, true).map(|(_, path)| path))
+        .collect::<AppResult<Vec<_>>>()?;
+    let active = window.state::<Dragging>().0.clone();
+    if active.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let drag_window = window.clone();
+    let on_main = active.clone();
+    if let Err(failure) = window.run_on_main_thread(move || {
+        let reset = on_main.clone();
+        let outcome = platform::start_drag(&drag_window, paths, move || {
+            reset.store(false, Ordering::Release)
+        });
+        if outcome.is_err() {
+            on_main.store(false, Ordering::Release);
+        }
+        let _ = send.send(outcome);
+    }) {
+        active.store(false, Ordering::Release);
+        return Err(error(failure));
+    }
+    receive.await.map_err(error)?
 }
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .invoke_handler(tauri::generate_handler![list_pdf_entries])
+        .setup(|app| {
+            let storage = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&storage)?;
+            app.manage(
+                Library::new(storage.join("library.sqlite3")).map_err(std::io::Error::other)?,
+            );
+            app.manage(Drops::default());
+            app.manage(Dragging::default());
+            app.manage(PreviewSlots(Semaphore::new(4)));
+            Ok(())
+        })
+        .on_webview_event(|webview, event| {
+            if webview.label() != "main" {
+                return;
+            }
+            let WebviewEvent::DragDrop(event) = event else {
+                return;
+            };
+            let dragging = webview.state::<Dragging>().0.load(Ordering::Acquire);
+            match event {
+                DragDropEvent::Enter { paths, .. } if !dragging && !paths.is_empty() => {
+                    let _ = webview.emit_to(webview.label(), "library-drop-hover", true);
+                }
+                DragDropEvent::Leave => {
+                    let _ = webview.emit_to(webview.label(), "library-drop-hover", false);
+                }
+                DragDropEvent::Drop { paths, .. } => {
+                    let _ = webview.emit_to(webview.label(), "library-drop-hover", false);
+                    let library = webview.state::<Library>();
+                    if !dragging {
+                        if let Some(epoch) = library.drop_epoch() {
+                            if let Some(id) = webview.state::<Drops>().begin(epoch, paths.clone()) {
+                                let _ = webview.emit_to(webview.label(), "library-drop", id);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_library,
+            choose_folder,
+            refresh_library,
+            check_folder,
+            file_preview,
+            next_drop,
+            drag_files,
+        ])
         .build(tauri::generate_context!())
         .expect("failed to initialize Libraries")
         .run(|_app, _event| {
@@ -64,66 +206,15 @@ fn main() {
                     code: None, api, ..
                 } => api.prevent_exit(),
                 RunEvent::Reopen { .. } if _app.get_webview_window("main").is_none() => {
+                    _app.state::<Drops>().clear();
                     let config = &_app.config().app.windows[0];
-                    if let Err(error) = WebviewWindowBuilder::from_config(_app, config)
+                    if let Err(failure) = WebviewWindowBuilder::from_config(_app, config)
                         .and_then(|window| window.build())
                     {
-                        eprintln!("failed to reopen the main window: {error}");
+                        eprintln!("failed to reopen the main window: {failure}");
                     }
                 }
                 _ => {}
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::tempdir;
-
-    #[test]
-    fn finds_pdf_entries_in_root_and_nested_directories() {
-        let root = tempdir().unwrap();
-        let nested = root.path().join("日本語 フォルダ");
-        fs::create_dir(&nested).unwrap();
-        fs::write(root.path().join("root.pdf"), []).unwrap();
-        fs::write(root.path().join("excluded.PDF"), []).unwrap();
-        fs::write(root.path().join("excluded.txt"), []).unwrap();
-        fs::write(nested.join("資料.pdf"), []).unwrap();
-
-        let entries = scan_pdf_entries(root.path()).unwrap();
-        let results: Vec<_> = entries
-            .iter()
-            .map(|entry| (entry.name.as_str(), Path::new(&entry.parent_path)))
-            .collect();
-
-        assert_eq!(
-            results,
-            [("root.pdf", root.path()), ("資料.pdf", nested.as_path())],
-        );
-    }
-
-    #[test]
-    fn distinguishes_an_empty_directory_from_a_missing_directory() {
-        let root = tempdir().unwrap();
-
-        assert!(scan_pdf_entries(root.path()).unwrap().is_empty());
-        assert_eq!(
-            scan_pdf_entries(&root.path().join("missing"))
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::NotFound,
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn does_not_walk_symlinked_subdirectories() {
-        let root = tempdir().unwrap();
-        let target = tempdir().unwrap();
-        fs::write(target.path().join("linked.pdf"), []).unwrap();
-        std::os::unix::fs::symlink(target.path(), root.path().join("linked")).unwrap();
-
-        assert!(scan_pdf_entries(root.path()).unwrap().is_empty());
-    }
 }
