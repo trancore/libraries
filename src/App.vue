@@ -245,7 +245,7 @@
         親フォルダのパスをコピー
       </button>
       <button type="button" :disabled="!canEdit" @click="confirmDelete">
-        削除…
+        ゴミ箱に移動…
       </button>
     </div>
 
@@ -321,15 +321,15 @@
     >
       <template v-if="deleteTarget">
         <h2 id="delete-title">
-          「{{ deleteTarget.entry.name }}」を削除しますか？
+          「{{ deleteTarget.entry.name }}」をゴミ箱に移動しますか？
         </h2>
         <p id="delete-description">
           {{ absolutePath(info.root ?? '', deleteTarget.entry.path) }}
           <br />
           {{
             deleteTarget.entry.kind === 'directory'
-              ? 'フォルダとその中身が完全に削除されます。'
-              : 'ファイルが完全に削除されます。'
+              ? 'フォルダは中身ごとゴミ箱に移動します。'
+              : 'ゴミ箱からファイルを復元できます。'
           }}
         </p>
         <div class="dialog-actions">
@@ -348,7 +348,7 @@
             :disabled="!canEdit"
             @click="deleteEntry"
           >
-            完全に削除
+            ゴミ箱に移動
           </button>
         </div>
       </template>
@@ -648,9 +648,9 @@ async function deleteEntry() {
       revision: target.revision,
       id: target.entry.id,
     });
-    fileMessage.value = `「${target.entry.name}」を削除しました。`;
+    fileMessage.value = `「${target.entry.name}」をゴミ箱に移動しました。`;
   } catch (failure) {
-    fileMessage.value = `削除を完了できませんでした。 ${String(failure)}`;
+    fileMessage.value = `ゴミ箱に移動できませんでした。 ${String(failure)}`;
   } finally {
     cancelDelete();
   }
