@@ -1,8 +1,13 @@
 ---
-name: google-modern-web-guidance
 description: Googleが公開するModern Web Guidanceの公式CLIで関連ガイドを検索・取得し、HTML・CSS・ブラウザ側JavaScriptの実装、改善、レビューに反映します。Web UI、ブラウザAPI、アクセシビリティ、表示性能などについて、現在のWebプラットフォームの推奨手法と互換性を確認したいときに使います。バックエンドのみの変更や開発ツールの設定だけを扱う依頼は対象外です。
+metadata:
+    github-path: skills/google-modern-web-guidance
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 51b767fa509f213ab0dae94416589c302de3351a
+name: google-modern-web-guidance
 ---
-
 # Modern Web Guidanceの読み込みと適用
 
 依頼に関連するガイドだけを都度取得し、対象プロジェクトの実装判断に使う。このスキルは公式CLIを利用する独自の日本語スキルであり、公式スキルやガイド本文、CLI本体は同梱しない。

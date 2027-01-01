@@ -14,7 +14,7 @@
         v-if="info.root"
         class="button folder-button"
         type="button"
-        :disabled="!ready || choosing || transfer !== null"
+        :disabled="!ready || choosing || editing || transfer !== null"
         @click="chooseFolder"
       >
         <span class="folder-icon" aria-hidden="true"></span>
@@ -35,7 +35,7 @@
           >
             <ol>
               <li>
-                <button type="button" @click="openDirectory(null)">
+                <button type="button" @click="navigateDirectory(null, true)">
                   {{ folderName }}
                 </button>
               </li>
@@ -52,7 +52,7 @@
                 <button
                   v-else
                   type="button"
-                  @click="openDirectory(crumb.location)"
+                  @click="navigateDirectory(crumb.location, true)"
                 >
                   {{ crumb.name }}
                 </button>
@@ -139,7 +139,7 @@
           <button
             class="text-button refresh"
             type="button"
-            :disabled="scanning || choosing || transfer !== null"
+            :disabled="scanning || choosing || editing || transfer !== null"
             @click="refresh"
           >
             <span
@@ -161,19 +161,19 @@
         :previews="previews"
         :ready="ready"
         :busy="scanning"
-        :can-drag="connection === 'online'"
+        :can-drag="connection === 'online' && !editing"
         :searching="Boolean(pattern)"
         :show-modified="sort === 'modified-asc' || sort === 'modified-desc'"
         :empty-message="emptyMessage"
         @drag="dragFiles(page.revision, $event)"
-        @open-directory="openDirectory"
+        @open-directory="navigateDirectory"
         @open-preview="openPreview"
         @context="showContext"
         @dismiss-context="context = null"
       >
         <template #default="{ selectedCount }">
           <footer class="workspace-footer">
-            <span v-if="transfer !== null" role="status"
+            <span v-if="transfer !== null || editing" role="status"
               >ファイルを処理中…</span
             >
             <span v-else-if="selectedCount">{{ selectedCount }} 件を選択</span>
@@ -215,7 +215,8 @@
         info.root &&
         connection === 'online' &&
         transfer === null &&
-        !choosing
+        !choosing &&
+        !editing
       "
       class="drop-overlay"
       aria-hidden="true"
@@ -243,19 +244,23 @@
       <button type="button" @click="copyParent">
         親フォルダのパスをコピー
       </button>
+      <button type="button" :disabled="!canEdit" @click="confirmDelete">
+        削除…
+      </button>
     </div>
 
     <aside
       v-if="
         transfer === null &&
-        (moved || skipped || failures.length || copyMessage)
+        (moved || skipped || failures.length || copyMessage || fileMessage)
       "
       class="notice"
       aria-label="操作結果"
     >
       <div>
         <strong role="status">
-          <template v-if="copyMessage">{{ copyMessage }}</template>
+          <template v-if="fileMessage">{{ fileMessage }}</template>
+          <template v-else-if="copyMessage">{{ copyMessage }}</template>
           <template v-else
             >{{ moved }} 件を移動 · {{ skipped }} 件をスキップ<span
               v-if="failures.length"
@@ -276,6 +281,7 @@
         type="button"
         @click="
           copyMessage = '';
+          fileMessage = '';
           dismissResult();
         "
       >
@@ -284,7 +290,7 @@
     </aside>
 
     <FilePreviewDialog
-      v-if="previewTarget"
+      v-if="previewTarget && !isVideo(previewTarget.entry.name)"
       :entry="previewTarget.entry"
       :revision="previewTarget.revision"
       :online="connection === 'online'"
@@ -295,6 +301,58 @@
       "
       @close="previewTarget = null"
     />
+
+    <VideoPreviewDialog
+      v-if="previewTarget && isVideo(previewTarget.entry.name)"
+      :entry="previewTarget.entry"
+      :epoch="previewTarget.epoch"
+      :revision="previewTarget.revision"
+      :can-rename="canEdit && previewTarget.revision === page.revision"
+      :rename-video="renameVideo"
+      @close="previewTarget = null"
+    />
+
+    <dialog
+      ref="deleteDialog"
+      class="conflict-dialog"
+      aria-labelledby="delete-title"
+      aria-describedby="delete-description"
+      @cancel.prevent="cancelDelete"
+    >
+      <template v-if="deleteTarget">
+        <h2 id="delete-title">
+          「{{ deleteTarget.entry.name }}」を削除しますか？
+        </h2>
+        <p id="delete-description">
+          {{ absolutePath(info.root ?? '', deleteTarget.entry.path) }}
+          <br />
+          {{
+            deleteTarget.entry.kind === 'directory'
+              ? 'フォルダとその中身が完全に削除されます。'
+              : 'ファイルが完全に削除されます。'
+          }}
+        </p>
+        <div class="dialog-actions">
+          <button
+            class="button"
+            type="button"
+            autofocus
+            :disabled="editing"
+            @click="cancelDelete"
+          >
+            キャンセル
+          </button>
+          <button
+            class="button danger"
+            type="button"
+            :disabled="!canEdit"
+            @click="deleteEntry"
+          >
+            完全に削除
+          </button>
+        </div>
+      </template>
+    </dialog>
 
     <dialog
       ref="collisionDialog"
@@ -343,8 +401,9 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import FileGrid from './components/FileGrid.vue';
 import FilePreviewDialog from './components/FilePreviewDialog.vue';
+import VideoPreviewDialog from './components/VideoPreviewDialog.vue';
 import { useLibrary } from './library';
-import { locationKey, type Entry } from './search';
+import { isVideo, locationKey, type Entry, type Location } from './search';
 
 const {
   info,
@@ -352,6 +411,9 @@ const {
   ready,
   scanning,
   choosing,
+  editing,
+  canEdit,
+  editEntry,
   workspaceError,
   search,
   previews,
@@ -383,11 +445,17 @@ const {
 } = transfers;
 
 const fileGrid = ref<InstanceType<typeof FileGrid> | null>(null);
-const previewTarget = ref<{ entry: Entry; revision: number } | null>(null);
+type EntryTarget = { entry: Entry; epoch: number; revision: number };
+const previewTarget = ref<EntryTarget | null>(null);
+const deleteTarget = ref<EntryTarget | null>(null);
+const deleteDialog = ref<HTMLDialogElement | null>(null);
+const fileMessage = ref('');
 const collisionDialog = ref<HTMLDialogElement | null>(null);
 const contextMenu = ref<HTMLDivElement | null>(null);
 const context = ref<{
   entry: Entry;
+  revision: number;
+  epoch: number;
   anchor: HTMLElement;
   x: number;
   y: number;
@@ -440,10 +508,52 @@ const emptyMessage = computed(() => {
   if (pattern.value) return '検索条件に一致する項目はありません';
   return 'このフォルダは空です';
 });
-watch([pattern, mode, sort, directory, () => info.value.epoch], () => {
+const scrollPositions = new Map<string, number>();
+let pendingScroll: number | undefined;
+
+function navigateDirectory(location: Location | null, returning = false) {
+  const source = locationKey(directory.value);
+  const destination = locationKey(location);
+  if (source === destination) return;
+  if (!pattern.value) {
+    scrollPositions.set(source, fileGrid.value?.scrollPosition() ?? 0);
+  }
+  pendingScroll = returning ? scrollPositions.get(destination) : undefined;
+  fileGrid.value?.reset();
+  openDirectory(location);
+}
+
+function resetScroll() {
+  pendingScroll = undefined;
   start.value = 0;
   fileGrid.value?.reset();
+}
+
+watch(pattern, () => {
+  if (pattern.value || pendingScroll === undefined) resetScroll();
 });
+watch(mode, resetScroll);
+watch([sort, () => info.value.epoch], () => {
+  scrollPositions.clear();
+  resetScroll();
+});
+watch(
+  () => info.value.epoch,
+  () => {
+    previewTarget.value = null;
+    cancelDelete();
+  },
+);
+watch(
+  page,
+  (current) => {
+    if (!current.complete || pendingScroll === undefined) return;
+    const position = pendingScroll;
+    pendingScroll = undefined;
+    fileGrid.value?.restoreScroll(position);
+  },
+  { flush: 'post' },
+);
 watch(page, (current) => {
   const target = previewTarget.value;
   if (!target || current.revision === target.revision) return;
@@ -451,7 +561,8 @@ watch(page, (current) => {
   const entry = current.entries.find(
     (item) => item.kind === 'file' && locationKey(item) === path,
   );
-  if (entry) previewTarget.value = { entry, revision: current.revision };
+  if (entry)
+    previewTarget.value = { ...target, entry, revision: current.revision };
 });
 watch(collision, async (current) => {
   await nextTick();
@@ -466,7 +577,7 @@ onUnmounted(() => {
 
 function openPreview(entry: Entry, revision: number) {
   context.value = null;
-  previewTarget.value = { entry, revision };
+  previewTarget.value = { entry, epoch: info.value.epoch, revision };
 }
 
 function showContext(event: MouseEvent | KeyboardEvent, entry: Entry) {
@@ -474,6 +585,8 @@ function showContext(event: MouseEvent | KeyboardEvent, entry: Entry) {
   const bounds = anchor.getBoundingClientRect();
   context.value = {
     entry,
+    revision: page.value.revision,
+    epoch: info.value.epoch,
     anchor,
     x: event instanceof MouseEvent ? event.clientX : bounds.left,
     y: event instanceof MouseEvent ? event.clientY : bounds.bottom,
@@ -490,7 +603,9 @@ function showContext(event: MouseEvent | KeyboardEvent, entry: Entry) {
       0,
       Math.min(current.y, window.innerHeight - menu.offsetHeight),
     );
-    menu.querySelector('button')?.focus({ preventScroll: true });
+    menu
+      .querySelector<HTMLButtonElement>('button:not(:disabled)')
+      ?.focus({ preventScroll: true });
   });
 }
 
@@ -507,6 +622,55 @@ function absolutePath(root: string, path: string) {
   if (!path) return root;
   const separator = isWindowsPath(root) ? '\\' : '/';
   return `${root.endsWith(separator) ? root : root + separator}${path.replaceAll('/', separator)}`;
+}
+
+async function confirmDelete() {
+  const target = context.value;
+  if (!target || !canEdit.value) return;
+  closeContext();
+  deleteTarget.value = target;
+  await nextTick();
+  deleteDialog.value?.showModal();
+}
+
+function cancelDelete() {
+  if (editing.value) return;
+  deleteDialog.value?.close();
+  deleteTarget.value = null;
+}
+
+async function deleteEntry() {
+  const target = deleteTarget.value;
+  if (!target || !canEdit.value) return;
+  try {
+    await editEntry('delete_entry', {
+      epoch: target.epoch,
+      revision: target.revision,
+      id: target.entry.id,
+    });
+    fileMessage.value = `「${target.entry.name}」を削除しました。`;
+  } catch (failure) {
+    fileMessage.value = `削除を完了できませんでした。 ${String(failure)}`;
+  } finally {
+    cancelDelete();
+  }
+}
+
+async function renameVideo(name: string) {
+  const target = previewTarget.value;
+  if (!target || target.revision !== page.value.revision) {
+    throw new Error('一覧が更新されました。動画を開き直してください。');
+  }
+  await editEntry(
+    'rename_video',
+    {
+      epoch: target.epoch,
+      revision: target.revision,
+      id: target.entry.id,
+    },
+    name,
+  );
+  fileMessage.value = 'ファイル名を変更しました。';
 }
 
 function copyFileName() {
@@ -536,6 +700,7 @@ async function copyText(text: string, message: string) {
   closeContext();
   try {
     await writeText(text);
+    fileMessage.value = '';
     copyMessage.value = message;
     window.clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => {

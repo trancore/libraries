@@ -179,11 +179,22 @@ watch(
 );
 onUnmounted(() => resizer.disconnect());
 
+function scrollPosition() {
+  return scroller.value?.scrollTop ?? 0;
+}
+
+function restoreScroll(position: number) {
+  if (scroller.value) scroller.value.scrollTop = position;
+  updateRange();
+}
+
 function reset() {
-  if (scroller.value) scroller.value.scrollTop = 0;
+  restoreScroll(0);
   resetSelection();
 }
-defineExpose({ reset });
+defineExpose({ reset, scrollPosition, restoreScroll });
+
+watch(() => props.page.total, updateRange, { flush: 'post' });
 
 function resetSelection() {
   selected.value = new Map();

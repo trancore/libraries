@@ -1,9 +1,10 @@
 use crate::platform;
+mod edit;
 mod scan;
 mod store;
 
 use self::{
-    scan::collect_entries,
+    scan::{collect_entries, modified_at},
     store::{LibraryStore, SavedLibrary},
 };
 use serde::Serialize;
@@ -59,7 +60,7 @@ impl Root {
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
     root: Option<String>,
-    epoch: u32,
+    pub epoch: u32,
     cached_at: Option<i64>,
     unreadable: usize,
 }
@@ -377,8 +378,12 @@ impl Library {
             .ok_or("フォルダを選択してください。".into())
     }
 
+    pub fn is_current_root(&self, epoch: u32) -> bool {
+        self.active.lock().unwrap().epoch == epoch
+    }
+
     pub fn drop_epoch(&self) -> Option<u32> {
-        let active = self.active.lock().unwrap();
+        let active = self.active.try_lock().ok()?;
         active.online.then_some(active.epoch)
     }
 

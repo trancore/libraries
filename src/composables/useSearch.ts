@@ -14,6 +14,7 @@ import {
 
 type SearchSnapshot = Exclude<Snapshot, { type: 'verified' }>;
 const INITIAL_PAGE: Page = {
+  complete: false,
   revision: 0,
   request: 0,
   offset: 0,
@@ -41,6 +42,7 @@ export function useSearch() {
   let activeQuery: Query | undefined;
   // A worker stopped during a slow regex needs the current snapshot replayed.
   const chunks: Entry[][] = [];
+  let snapshotComplete = false;
 
   function stopRegexTimer() {
     window.clearTimeout(regexTimer);
@@ -116,6 +118,7 @@ export function useSearch() {
       post({ type: 'start', revision: revision.value });
       for (const entries of chunks)
         post({ type: 'batch', revision: revision.value, entries });
+      if (snapshotComplete) post({ type: 'end', revision: revision.value });
     }
     const next: Query = {
       request: ++request,
@@ -149,12 +152,14 @@ export function useSearch() {
     if (message.type === 'start') {
       revision.value = message.revision;
       chunks.length = 0;
+      snapshotComplete = false;
       post(message);
       query();
       return;
     }
     if (message.revision !== revision.value) return;
     if (message.type === 'batch') chunks.push(message.entries);
+    if (message.type === 'end') snapshotComplete = true;
     post(message);
     if (message.type === 'batch') watchRegexDuration();
   }
@@ -163,6 +168,7 @@ export function useSearch() {
     revision.value = 0;
     directory.value = null;
     chunks.length = 0;
+    snapshotComplete = false;
     page.value = INITIAL_PAGE;
   }
 

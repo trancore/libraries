@@ -1,8 +1,13 @@
 ---
-name: unit-test
 description: 外部システムに依存しない小さな単位のロジックを、高速かつ安定して検証する単体テストを実装します。実DB・API・ファイルシステム・ブラウザ・OS接続、複数モジュールの実環境に近いテスト、画面レイアウト検証には使用しません。
+metadata:
+    github-path: skills/unit-test
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: d37a6aa11271d95a033b29cc986f957ffa0f45d4
+name: unit-test
 ---
-
 # Unit Test
 
 1つの責務を持つ公開された振る舞いを、外部環境から分離して検証する。関数、クラス、値オブジェクト、バリデーション、状態遷移、データ変換、エラーハンドリング、ビジネスルールを対象にし、実装詳細ではなく入力・戻り値・例外・状態変化を確認する。

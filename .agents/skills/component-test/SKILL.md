@@ -1,8 +1,13 @@
 ---
-name: component-test
 description: UIコンポーネントを画面全体やブラウザ全体を起動せずに、ユーザー視点の操作と表示状態として検証するテストを実装します。純粋なロジック、複数画面の実環境に近い導線、ピクセル単位の見た目比較が主目的の場合は使用しません。
+metadata:
+    github-path: skills/component-test
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 55f07fcc96aa0fda29fe21293a2ef9a290a1671d
+name: component-test
 ---
-
 # Component Test
 
 単一のUIコンポーネントまたは関連する小さな部品群を、実際のレンダリング環境でマウントして検証する。画面全体・ブラウザ全体・実サービスは起動せず、ユーザーが見て操作できる契約を中心に扱う。

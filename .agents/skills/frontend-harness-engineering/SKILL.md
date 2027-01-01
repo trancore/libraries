@@ -1,8 +1,13 @@
 ---
-name: frontend-harness-engineering
 description: フロントエンドの変更に対して既存の検証手段を調べ、リスクとコストに応じて選択・実行し、失敗の切り分け、依頼範囲内の修正、再確認、結果報告を行います。開発中や変更後の品質チェック、UIの動作確認、検証失敗への対応を依頼されたときに使います。実装前の広範な情報収集やブリーフ作成は対象外です。
+metadata:
+    github-path: skills/frontend-harness-engineering
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 22f3e689e366b56ba291e9b83da0759669953da0
+name: frontend-harness-engineering
 ---
-
 # フロントエンドのハーネスエンジニアリング
 
 開発作業に必要な検証とフィードバックの仕組みを、対象プロジェクトの既存手段から選んで使う。特定のIDE、フレームワーク、テストランナー、ブラウザ自動化ツールを前提にせず、変更に合った証拠から品質を判断する。

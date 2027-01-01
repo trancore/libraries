@@ -1,8 +1,13 @@
 ---
-name: frontend-context-engineering
 description: フロントエンドの依頼に必要な情報を対象プロジェクトから収集し、事実・推測・未確認事項・制約を区別した短い実装ブリーフに整理します。実装前の調査、既存仕様の把握、着手前の情報整理を依頼されたときに使います。実装、コード変更、テスト実行、検証環境の構築は対象外です。
+metadata:
+    github-path: skills/frontend-context-engineering
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 690be794c2f603184b474786c4b64d7ae498f2f8
+name: frontend-context-engineering
 ---
-
 # フロントエンドのコンテキストエンジニアリング
 
 実装エージェントが依頼に沿って着手点を判断できるよう、必要な情報とその根拠を整理する。特定のフレームワークやツールを前提にせず、対象プロジェクトで確認できる情報を優先する。

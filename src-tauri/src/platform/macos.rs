@@ -1,3 +1,6 @@
+mod delete;
+pub use delete::delete_directory;
+
 use super::RenderedPdfPage;
 use std::{
     ffi::{c_char, c_void, CStr, CString},

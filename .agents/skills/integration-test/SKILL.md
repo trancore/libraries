@@ -1,8 +1,13 @@
 ---
-name: integration-test
 description: 複数のモジュール、サービス、データストア、APIなどが連携して動作することを、テスト専用環境で検証する統合テストを実装します。単一ロジック、単一UI部品、画像差分だけの検証には使用しません。
+metadata:
+    github-path: skills/integration-test
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 32a457ba0cac967c55e2e13a887418ef9427efd0
+name: integration-test
 ---
-
 # Integration Test
 
 複数の構成要素を実際に接続し、境界を越えたデータ、状態、エラー、リソースの扱いを検証する。Unit TestやComponent Testの細かな検証を繰り返さず、連携経路と主要なユーザージャーニーに限定する。
