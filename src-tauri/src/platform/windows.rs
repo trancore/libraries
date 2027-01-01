@@ -1,6 +1,3 @@
-mod trash;
-pub use trash::move_to_trash;
-
 use super::RenderedPdfPage;
 use std::{
     ffi::OsStr,
@@ -106,6 +103,30 @@ fn io_error(failure: windows::core::Error) -> io::Error {
     } else {
         io::Error::other(failure)
     }
+}
+
+pub fn delete_directory(root: &Path, target: &Path) -> io::Result<()> {
+    use std::fs;
+    if volume_identity(root)? != volume_identity(target)? {
+        return Err(io::Error::other(
+            "別のボリューム上にあるフォルダは削除できません。",
+        ));
+    }
+    let mut directories = vec![target.to_path_buf()];
+    while let Some(path) = directories.pop() {
+        if is_link(&fs::symlink_metadata(&path)?) {
+            return Err(io::Error::other(
+                "リンクやジャンクションを含むフォルダは削除できません。",
+            ));
+        }
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                directories.push(entry.path());
+            }
+        }
+    }
+    fs::remove_dir_all(target)
 }
 
 pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()> {

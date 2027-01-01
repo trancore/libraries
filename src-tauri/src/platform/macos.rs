@@ -1,3 +1,6 @@
+mod delete;
+pub use delete::delete_directory;
+
 use super::RenderedPdfPage;
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -34,17 +37,6 @@ pub fn volume_identity(path: &Path) -> io::Result<String> {
         return Ok(format!("{kind}:{uuid}"));
     }
     Ok(format!("{kind}:{source}"))
-}
-
-pub fn move_to_trash(path: &Path) -> io::Result<()> {
-    use objc2_foundation::{NSFileManager, NSURL};
-    objc2::rc::autoreleasepool(|_| {
-        let url = NSURL::from_file_path(path)
-            .ok_or_else(|| io::Error::other("対象のパスを確認できません。"))?;
-        NSFileManager::defaultManager()
-            .trashItemAtURL_resultingItemURL_error(&url, None)
-            .map_err(|failure| io::Error::other(failure.to_string()))
-    })
 }
 
 pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()> {
