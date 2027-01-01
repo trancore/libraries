@@ -1,8 +1,13 @@
 ---
-name: repo-instructions-generator
 description: リポジトリ内の実在する設定・ソース・テスト・履歴を調査し、AGENTS.mdやCLAUDE.mdなど、指定形式のエージェント向け指示ファイルを作成・更新します。既存の指示を尊重し、確認できた根拠に基づくルールを記載します。
+metadata:
+    github-path: skills/repo-instructions-generator
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 3c69297550c6bf74f95c73ea314846672ea4b07f
+name: repo-instructions-generator
 ---
-
 # Repository Instructions Generator
 
 対象リポジトリの実態に基づく、短く実行可能なエージェント向け指示ファイルを作成または更新する。一般的な開発知識ではなく、確認できたファイル・設定・コマンド・パターンを根拠にする。

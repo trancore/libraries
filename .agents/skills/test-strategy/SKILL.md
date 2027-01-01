@@ -1,8 +1,13 @@
 ---
-name: test-strategy
 description: ユーザー要求や変更内容を分析し、unit test、component test、integration test、visual regression testから最小限で適切なテスト戦略を選定します。テスト実装そのものではなく、対象・ケース・モック・実行方法・不足範囲の提案に使用します。
+metadata:
+    github-path: skills/test-strategy
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: daf507a042c85009d5be1657cad8cc3b40b4be86
+name: test-strategy
 ---
-
 # Test Strategy
 
 変更内容とユーザー要求を分析し、テストレベルの重複を避けながら、必要なテスト種別と不足しているケースを決める。既存テストを先に調査し、テストを実装せず、実装者がそのまま着手できる判断結果を出力する。

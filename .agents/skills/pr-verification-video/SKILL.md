@@ -1,10 +1,14 @@
 ---
-name: pr-verification-video
 description: PRの差分を分析し、実アプリケーションで変更内容を網羅的に確認し、確認動画とレポートを作成するskill。GitHubのPRへ動画を添付する前には毎回ユーザーへ確認する。アプリケーションを起動しない単体テストだけのレビューには使用しない。
 metadata:
-  short-description: PRの実アプリ動作確認動画を作成
+    github-path: skills/pr-verification-video
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 30a29d2d7d8a5c76336fbf301d4c27108467ebab
+    short-description: PRの実アプリ動作確認動画を作成
+name: pr-verification-video
 ---
-
 # PR動作確認動画
 
 PRの差分から必要な動作確認パターンを洗い出し、リポジトリに合った実アプリケーションを起動して確認する。確認中の操作を動画として記録し、検証レポートを作成する。

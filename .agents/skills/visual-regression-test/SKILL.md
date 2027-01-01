@@ -1,8 +1,13 @@
 ---
-name: visual-regression-test
 description: 画面やUIコンポーネントの意図しない見た目の変更を、決定的な条件で取得した基準画像との差分から検出するテストを実装します。ロジックやユーザー操作の機能検証だけが目的の場合は使用しません。
+metadata:
+    github-path: skills/visual-regression-test
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 25c4e2496df9b44644fa32b27c867bdfbf567d9a
+name: visual-regression-test
 ---
-
 # Visual Regression Test
 
 主要画面や重要UIコンポーネントを、固定した描画条件でスクリーンショット化し、基準画像と比較する。ピクセル差分を無条件に受け入れず、差分の意味を確認して意図しないUI回帰を検出する。

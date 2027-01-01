@@ -1,8 +1,13 @@
 ---
-name: repository-security-review
 description: 共有されたセキュリティ関連URLや脆弱性報告を対象リポジトリのコード・設定・依存関係と照合し、該当性、成立条件、影響、未確認事項を根拠付きで報告します。アドバイザリの影響調査、疑われる欠陥の調査、指定機能・差分・リポジトリ全体の防御的なセキュリティレビューを依頼されたときに使います。悪用、コード修正、外部への報告・連絡は行いません。
+metadata:
+    github-path: skills/repository-security-review
+    github-ref: refs/heads/main
+    github-repo: https://github.com/trancore/skills-repository
+    github-repo-id: "1452728150"
+    github-tree-sha: 5ca765ab9e368be68ccaefb6b457beb630fa8d1b
+name: repository-security-review
 ---
-
 # リポジトリのセキュリティ調査
 
 公開情報とリポジトリの証拠を照合し、何が該当し、どの条件を確認でき、何が未確認かを明らかにする。言語、フレームワーク、アプリケーションの種類、特定のスキャナーを前提にしない。
