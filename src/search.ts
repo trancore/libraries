@@ -67,7 +67,6 @@ function compareNames(a: Entry, b: Entry) {
 
 export class SearchIndex {
   private indexed: { entry: Entry; foldedPath: string; parent: string }[] = [];
-  private latestVideos = new Map<string, Entry>();
   private cached?: {
     pattern: string;
     mode: Mode;
@@ -81,17 +80,6 @@ export class SearchIndex {
       const key = locationKey(entry);
       const parent = key.slice(0, Math.max(0, key.lastIndexOf('/')));
       this.indexed.push({ entry, foldedPath: folded(entry.path), parent });
-      if (entry.kind === 'file' && isVideo(entry.name)) {
-        const current = this.latestVideos.get(parent);
-        if (
-          !current ||
-          (entry.modifiedAt ?? -Infinity) > (current.modifiedAt ?? -Infinity) ||
-          (entry.modifiedAt === current.modifiedAt &&
-            compareNames(entry, current) < 0)
-        ) {
-          this.latestVideos.set(parent, entry);
-        }
-      }
     }
     this.cached = undefined;
   }
@@ -118,12 +106,6 @@ export class SearchIndex {
     const entries: Entry[] = [];
     const subtree = directory ? `${directory}/` : '';
     for (const { entry, foldedPath, parent } of this.indexed) {
-      if (
-        entry.kind === 'file' &&
-        isVideo(entry.name) &&
-        this.latestVideos.get(parent) !== entry
-      )
-        continue;
       if (!pattern) {
         if (parent === directory) entries.push(entry);
         continue;

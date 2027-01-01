@@ -125,7 +125,7 @@ test('uses JavaScript regular expressions on filenames and incorporates new scan
   assert.throws(() => index.query('[', 'regex'), SyntaxError);
 });
 
-test('selects one latest video per parent before matching or sorting results', () => {
+test('lists and searches all videos in a folder regardless of modification date', () => {
   const file = (id, path, modifiedAt) => ({
     id,
     path,
@@ -141,14 +141,17 @@ test('selects one latest video per parent before matching or sorting results', (
   const note = file(6, 'Notes.txt', 25);
   const index = new SearchIndex();
   index.append([older, unknown, tied, nested, note]);
-  assert.deepEqual(index.query('Old.mp4', 'plain'), []);
+  assert.deepEqual(index.query('Old.mp4', 'plain'), [older]);
   index.append([latest]);
 
-  assert.deepEqual(index.query('', 'plain', '', 'name-desc'), [note, latest]);
+  assert.deepEqual(index.query('', 'plain', '', 'modified-desc'), [
+    note,
+    latest,
+    tied,
+    older,
+    unknown,
+  ]);
   assert.deepEqual(index.query('', 'plain', 'Sub'), [nested]);
-  assert.deepEqual(index.query('webm', 'plain'), [nested]);
-  assert.deepEqual(index.query('^B', 'regex'), []);
-  const afterDeletion = new SearchIndex();
-  afterDeletion.append([older, unknown, tied, nested, note]);
-  assert.deepEqual(afterDeletion.query('m4v', 'plain'), [tied]);
+  assert.deepEqual(index.query('webm', 'plain'), [nested, unknown]);
+  assert.deepEqual(index.query('^B', 'regex'), [tied]);
 });

@@ -40,16 +40,25 @@ impl Library {
         id: u32,
         snapshots: &Channel<SnapshotEvent>,
     ) -> AppResult<()> {
+        self.trash_entry_with(epoch, revision, id, snapshots, platform::move_to_trash)
+    }
+
+    fn trash_entry_with(
+        &self,
+        epoch: u32,
+        revision: u32,
+        id: u32,
+        snapshots: &Channel<SnapshotEvent>,
+        trash: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> AppResult<()> {
         let mut active = self.active.lock().unwrap();
         let (entry, root) = active.edit_target(epoch, revision, id, true)?;
         let relative = entry.path.clone();
         let path = checked_path(&root.path, entry).map_err(error)?;
-        match entry.kind {
-            EntryKind::File => fs::remove_file(&path).map_err(error)?,
-            EntryKind::Directory => {
-                crate::platform::delete_directory(&root.path, &path).map_err(error)?;
-            }
+        if platform::volume_identity(&path).map_err(error)? != root.verify().map_err(error)? {
+            return Err("別のボリューム上にある項目はゴミ箱に移動できません。".into());
         }
+        trash(&path).map_err(error)?;
         active
             .snapshot
             .entries
@@ -298,10 +307,36 @@ mod tests {
         assert!(library
             .delete_entry(epoch + 1, revision, id, &channel)
             .is_err());
-        library.delete_entry(epoch, revision, id, &channel).unwrap();
+        let fixture_trash = directory.path().join("trash");
+        fs::create_dir(&fixture_trash).unwrap();
+        let move_to_fixture_trash =
+            |path: &Path| fs::rename(path, fixture_trash.join(path.file_name().unwrap()));
+        assert!(library
+            .trash_entry_with(epoch, revision, id, &channel, |_| {
+                Err(io::Error::other("trash unavailable"))
+            })
+            .is_err());
+        assert_eq!(target("nested/existing.MP4"), (revision, id));
+        assert_eq!(
+            fs::read(root.join("nested/existing.MP4")).unwrap(),
+            b"existing"
+        );
+        library
+            .trash_entry_with(epoch, revision, id, &channel, move_to_fixture_trash)
+            .unwrap();
         let (revision, id) = target("nested/deeper");
-        library.delete_entry(epoch, revision, id, &channel).unwrap();
+        library
+            .trash_entry_with(epoch, revision, id, &channel, move_to_fixture_trash)
+            .unwrap();
         assert!(!root.join("nested/deeper").exists());
+        assert_eq!(
+            fs::read(fixture_trash.join("existing.MP4")).unwrap(),
+            b"existing"
+        );
+        assert_eq!(
+            fs::read(fixture_trash.join("deeper/note.txt")).unwrap(),
+            b"note"
+        );
 
         let restored = Library::new(db).unwrap();
         let restored = restored.active.lock().unwrap();
@@ -315,7 +350,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn deleting_a_directory_does_not_follow_links_in_its_subtree() {
+    fn trash_target_rejects_paths_through_symbolic_links() {
         use std::os::unix::fs::symlink;
 
         let directory = tempfile::tempdir().unwrap();
@@ -333,8 +368,6 @@ mod tests {
             modified_at: None,
         };
         assert!(checked_path(&root, &unsafe_entry).is_err());
-        platform::delete_directory(&root, &child).unwrap();
-        assert!(!child.exists());
         assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"preserve");
     }
 }
