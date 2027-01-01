@@ -4,6 +4,7 @@ mod library;
 mod platform;
 mod preview;
 mod transfer;
+mod video;
 
 use library::{error, verify_regular_file, AppResult, Library, LibraryInfo, Root, SnapshotEvent};
 use std::sync::{
@@ -19,6 +20,7 @@ use tauri::{RunEvent, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Semaphore;
 use transfer::{Choice, DropStep, Drops};
+use video::VideoServer;
 
 struct PreviewSlots(Semaphore);
 #[derive(Default)]
@@ -59,8 +61,11 @@ async fn choose_folder(window: WebviewWindow) -> AppResult<Option<LibraryInfo>> 
             return Err("絶対パスのフォルダを選択してください。".into());
         }
         let root = Root { path, volume: None }.verified().map_err(error)?;
-        app.state::<Drops>().clear();
-        app.state::<Library>().select_root(root, false).map(Some)
+        let result = app
+            .state::<Drops>()
+            .while_idle(|| app.state::<Library>().select_root(root, false))?;
+        app.state::<VideoServer>().revoke_other_roots(result.epoch);
+        Ok(Some(result))
     })
     .await
 }
@@ -98,6 +103,67 @@ async fn file_preview(
             preview::Preview::Unavailable
         };
         Ok(Response::new(result.encode()))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_video_preview(
+    app: AppHandle,
+    epoch: u32,
+    revision: u32,
+    id: u32,
+) -> AppResult<String> {
+    blocking(move || {
+        let library = app.state::<Library>();
+        let (file, mime) = library.open_video(epoch, revision, id)?;
+        let server = app.state::<VideoServer>();
+        let url = server.open(epoch, file, mime)?;
+        if !library.is_current_root(epoch) {
+            server.close(&url);
+            return Err("フォルダが切り替わりました。".into());
+        }
+        Ok(url)
+    })
+    .await
+}
+
+#[tauri::command]
+fn close_video_preview(app: AppHandle, url: String) {
+    app.state::<VideoServer>().close(&url);
+}
+
+#[tauri::command]
+async fn delete_entry(
+    app: AppHandle,
+    epoch: u32,
+    revision: u32,
+    id: u32,
+    snapshots: Channel<SnapshotEvent>,
+) -> AppResult<()> {
+    blocking(move || {
+        app.state::<Drops>().while_idle(|| {
+            app.state::<Library>()
+                .delete_entry(epoch, revision, id, &snapshots)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename_video(
+    app: AppHandle,
+    epoch: u32,
+    revision: u32,
+    id: u32,
+    name: String,
+    snapshots: Channel<SnapshotEvent>,
+) -> AppResult<()> {
+    blocking(move || {
+        app.state::<Drops>().while_idle(|| {
+            app.state::<Library>()
+                .rename_video(epoch, revision, id, &name, &snapshots)
+        })
     })
     .await
 }
@@ -155,6 +221,7 @@ fn main() {
                 Library::new(storage.join("library.sqlite3")).map_err(std::io::Error::other)?,
             );
             app.manage(Drops::default());
+            app.manage(VideoServer::default());
             app.manage(Dragging::default());
             app.manage(PreviewSlots(Semaphore::new(4)));
             Ok(())
@@ -163,6 +230,9 @@ fn main() {
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
+            }
+            if matches!(event, WindowEvent::Destroyed) {
+                window.state::<VideoServer>().clear();
             }
             let WindowEvent::DragDrop(event) = event else {
                 return;
@@ -195,6 +265,10 @@ fn main() {
             refresh_library,
             check_folder,
             file_preview,
+            open_video_preview,
+            close_video_preview,
+            delete_entry,
+            rename_video,
             next_drop,
             drag_files,
         ])

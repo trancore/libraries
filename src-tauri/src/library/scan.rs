@@ -108,7 +108,7 @@ pub(super) fn collect_entries(
     Ok(blocked)
 }
 
-fn modified_at(metadata: &Metadata) -> Option<i64> {
+pub(super) fn modified_at(metadata: &Metadata) -> Option<i64> {
     match metadata.modified().ok()?.duration_since(UNIX_EPOCH) {
         Ok(elapsed) => i64::try_from(elapsed.as_millis()).ok(),
         Err(before_epoch) => i64::try_from(before_epoch.duration().as_millis())

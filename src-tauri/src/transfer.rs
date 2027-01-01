@@ -87,6 +87,17 @@ pub struct Drops {
 }
 
 impl Drops {
+    pub fn while_idle<T>(&self, task: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
+        let pending = self
+            .pending
+            .try_lock()
+            .map_err(|_| "ファイルの移動中です。")?;
+        if pending.is_some() {
+            return Err("ファイルの移動中です。".into());
+        }
+        task()
+    }
+
     pub fn begin(&self, epoch: u32, paths: Vec<PathBuf>) -> Option<u32> {
         if paths.is_empty() {
             return None;
@@ -109,6 +120,7 @@ impl Drops {
         Some(id)
     }
 
+    #[cfg(target_os = "macos")]
     pub fn clear(&self) {
         if let Ok(mut pending) = self.pending.try_lock() {
             *pending = None;

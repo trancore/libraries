@@ -25,6 +25,7 @@ export function useLibrary() {
   const ready = ref(false);
   const scanning = ref(false);
   const choosing = ref(false);
+  const editing = ref(false);
   const workspaceError = ref('');
 
   let session = 0;
@@ -58,7 +59,7 @@ export function useLibrary() {
 
   async function refresh() {
     if (!info.value.root || choosing.value || disposed) return;
-    if (scanning.value || transfers.transfer.value !== null) {
+    if (scanning.value || editing.value || transfers.transfer.value !== null) {
       refreshQueued = true;
       return;
     }
@@ -90,7 +91,8 @@ export function useLibrary() {
   }
 
   async function chooseFolder() {
-    if (choosing.value || transfers.transfer.value !== null) return;
+    if (choosing.value || editing.value || transfers.transfer.value !== null)
+      return;
     choosing.value = true;
     let changed = false;
     try {
@@ -110,6 +112,44 @@ export function useLibrary() {
     }
   }
 
+  const canEdit = computed(
+    () =>
+      isOnline.value &&
+      ready.value &&
+      !scanning.value &&
+      !choosing.value &&
+      !editing.value &&
+      transfers.transfer.value === null,
+  );
+
+  async function editEntry(
+    command: 'delete_entry' | 'rename_video',
+    target: { epoch: number; revision: number; id: number },
+    name?: string,
+  ) {
+    if (!canEdit.value || target.epoch !== info.value.epoch) {
+      throw new Error('一覧を確認してから操作してください。');
+    }
+    editing.value = true;
+    let needsRefresh = false;
+    try {
+      await invoke(command, {
+        ...target,
+        name,
+        snapshots: snapshotChannel(session),
+      });
+    } catch (failure) {
+      needsRefresh = true;
+      throw failure;
+    } finally {
+      editing.value = false;
+      if (needsRefresh || refreshQueued) {
+        refreshQueued = false;
+        void refresh();
+      }
+    }
+  }
+
   function focusRefresh() {
     if (ready.value && info.value.root && !scanning.value) void refresh();
   }
@@ -121,6 +161,7 @@ export function useLibrary() {
       !info.value.root ||
       scanning.value ||
       choosing.value ||
+      editing.value ||
       transfers.transfer.value !== null ||
       checkInFlight
     )
@@ -178,6 +219,9 @@ export function useLibrary() {
     ready,
     scanning,
     choosing,
+    editing,
+    canEdit,
+    editEntry,
     workspaceError,
     search,
     previews,

@@ -124,3 +124,31 @@ test('uses JavaScript regular expressions on filenames and incorporates new scan
   assert.deepEqual(index.query('Planning', 'regex'), []);
   assert.throws(() => index.query('[', 'regex'), SyntaxError);
 });
+
+test('selects one latest video per parent before matching or sorting results', () => {
+  const file = (id, path, modifiedAt) => ({
+    id,
+    path,
+    name: path.split('/').at(-1),
+    kind: 'file',
+    modifiedAt,
+  });
+  const older = file(1, 'Old.mp4', 2);
+  const latest = file(2, 'A.MOV', 10);
+  const tied = file(3, 'B.m4v', 10);
+  const unknown = file(4, 'Unknown.webm', null);
+  const nested = file(5, 'Sub/Clip.WebM', null);
+  const note = file(6, 'Notes.txt', 25);
+  const index = new SearchIndex();
+  index.append([older, unknown, tied, nested, note]);
+  assert.deepEqual(index.query('Old.mp4', 'plain'), []);
+  index.append([latest]);
+
+  assert.deepEqual(index.query('', 'plain', '', 'name-desc'), [note, latest]);
+  assert.deepEqual(index.query('', 'plain', 'Sub'), [nested]);
+  assert.deepEqual(index.query('webm', 'plain'), [nested]);
+  assert.deepEqual(index.query('^B', 'regex'), []);
+  const afterDeletion = new SearchIndex();
+  afterDeletion.append([older, unknown, tied, nested, note]);
+  assert.deepEqual(afterDeletion.query('m4v', 'plain'), [tied]);
+});
